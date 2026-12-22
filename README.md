@@ -4,7 +4,7 @@ Aperture is a local Codex plugin that reads completed T3 Code replies in a GLaDO
 
 ## Architecture
 
-1. **Codex** supplies the final assistant message to the [Stop hook](plugins/aperture/hooks/hooks.json). The [launcher](plugins/aperture/launch.py) looks for `T3CODE_THREAD_ID` and starts the private Python runtime. If the thread ID is absent, the hook exits quietly.
+1. **Codex** supplies the final assistant message to the [Stop hook](plugins/aperture/hooks/hooks.json). The [launcher](plugins/aperture/launch.py) recognizes a T3 session by its thread ID or the T3 Code host and CLI environment variables. It exits quietly for other hosts.
 2. **Aperture** passes the text to a short-lived [playback worker](plugins/aperture/playback.py) through a pipe. The hook returns immediately. The [text processor](plugins/aperture/speech.py) skips code blocks, tables and URLs, keeps link labels and inline code, and breaks long answers into chunks.
 3. **Sherpa-ONNX** runs the English Piper voice on two CPU threads. The bundled eSpeak data supplies the phonemes. The player reads temporary WAV chunks, which the worker removes after playback or cancellation.
 4. **Playback controls** apply across local threads. A newer reply replaces the previous one. The UserPromptSubmit and Interrupt hooks cancel speech. The runtime stores a playback token and a mute flag, never a transcript.
@@ -30,14 +30,27 @@ codex
 
 In Codex, open `/hooks` to [review the three plugin hooks](https://developers.openai.com/codex/hooks/#review-and-trust-hooks). Once trusted, restart the agent session from T3’s command palette. Ask for a short response, check that it plays once, then submit another prompt during speech to check cancellation.
 
-**Verification status.** Codex 0.177.4 discovered all three hooks in a temporary profile. Local synthesis and simulated hook events passed on Apple Silicon. A live T3 turn still needs to confirm that the host provides the thread ID and final text to trusted hooks.
+## Quick toggle
+
+Run `./aperture toggle` to switch automatic reading off or on. Turning it off immediately stops current speech. The setting persists across sessions and applies to all local T3 threads that use the plugin. Use `./aperture off` or `./aperture on` when you want a specific state.
+
+On macOS, the optional keyboard shortcut uses a T3-only Quick Action. To install it from the checkout, keep the checkout at its current path and run the following. Skip the link command if it already points to this checkout.
+
+```sh
+mkdir -p "$HOME/.local/bin"
+ln -s "$PWD/aperture" "$HOME/.local/bin/aperture"
+python3 scripts/install_shortcut.py
+```
+
+With T3 Code focused, press **Control + Option + Command + A** or choose **T3 Code → Services → Toggle Aperture Speech**. A soft pop indicates that automatic reading is back on. If your shell includes `~/.local/bin` in its PATH, `aperture toggle` and `aperture status` work from any folder.
 
 ## Manual commands
 
 | Command | Effect |
 | --- | --- |
 | `./aperture stop` | Cancel speech. |
-| `./aperture mute` or `./aperture unmute` | Silence or restore automatic reading. |
+| `./aperture toggle` | Switch automatic reading off or on. |
+| `./aperture off` or `./aperture on` | Silence or restore automatic reading. The previous mute and unmute commands also work. |
 | `./aperture status` | Show the local mute setting and runtime directory. |
 | `./aperture speak < answer.md` | Read supplied Markdown. |
 | `./aperture read '<thread link or ID>'` | Fetch the latest completed reply once using the local T3 CLI. |
@@ -67,5 +80,7 @@ To remove the plugin, run the following and restart the agent session.
 codex plugin remove aperture@aperture-local
 codex plugin marketplace remove aperture-local
 ```
+
+If installed, remove the Quick Action at `~/Library/Services/Toggle Aperture Speech.workflow` and the `~/.local/bin/aperture` symlink to remove the keyboard shortcut and shell command.
 
 The dedicated runtime folder shown by `./aperture status` contains the voice model and Python environment. Remove it separately if you no longer need local speech.

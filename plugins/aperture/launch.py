@@ -23,10 +23,18 @@ def interpreter(home):
     return home / "venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 
 
+def in_t3():
+    # T3 can assign the ID only to shell tools. Its Codex host runs the hooks.
+    return bool(os.environ.get("T3CODE_THREAD_ID")) or (
+        os.environ.get("CODEX_INTERNAL_ORIGINATOR_OVERRIDE") == "T3 Code"
+        and bool(os.environ.get("T3CODE_CLI_PATH"))
+    )
+
+
 def launch():
     home = data_dir()
     hook = sys.argv[1:] == ["hook"]
-    if hook and (not os.environ.get("T3CODE_THREAD_ID") or (home / "muted").exists()):
+    if hook and (not in_t3() or (home / "muted").exists()):
         return
     python = str(interpreter(home))
     if not Path(python).is_file():

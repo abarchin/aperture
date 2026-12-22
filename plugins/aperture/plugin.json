@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "aperture",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Read completed T3 Code replies locally in a GLaDOS-style voice.",
   "extensions": {
     "com.openai": {

@@ -8,13 +8,13 @@ import sys
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from launch import data_dir
+from launch import data_dir, in_t3
 from playback import claim, play, queue, stop
 from speech import spoken_text, synthesize, write_wav
 
 
 def on_event(home, event):
-    if not isinstance(event, dict) or not os.environ.get("T3CODE_THREAD_ID"):
+    if not isinstance(event, dict) or not in_t3():
         return
     name = event.get("hook_event_name")
     if name in ("UserPromptSubmit", "Interrupt"):
@@ -57,6 +57,19 @@ def snapshot(thread):
     return json.loads(result.stdout)
 
 
+def automatic_playback(home, command):
+    """Update the shared mute flag. Switching off also cancels current audio."""
+    muted = home / "muted"
+    if command == "toggle":
+        command = "on" if muted.exists() else "off"
+    if command in ("off", "mute"):
+        muted.touch()
+        stop(home)
+    elif command in ("on", "unmute"):
+        muted.unlink(missing_ok=True)
+    return not muted.exists()
+
+
 def main():
     parser = argparse.ArgumentParser(
         prog="aperture", description="Read T3 replies locally."
@@ -64,12 +77,15 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
     for name, help_text in [
         ("stop", "stop the current reply"),
-        ("mute", "stop and silence automatic reading"),
-        ("unmute", "resume automatic reading"),
+        ("toggle", "switch automatic playback on or off"),
         ("status", "show automatic playback settings"),
         ("hook", "handle Codex event JSON on stdin"),
     ]:
         commands.add_parser(name, help=help_text)
+    commands.add_parser(
+        "off", aliases=["mute"], help="stop and silence automatic playback"
+    )
+    commands.add_parser("on", aliases=["unmute"], help="enable automatic playback")
     speak = commands.add_parser("speak", help="read Markdown from stdin")
     read = commands.add_parser("read", help="read the latest completed T3 reply")
     read.add_argument("thread", nargs="?", default=os.getenv("T3CODE_THREAD_ID"))
@@ -79,7 +95,6 @@ def main():
         )
     args = parser.parse_args()
     home = data_dir()
-    muted = home / "muted"
     if args.command == "read" and not args.thread:
         parser.error("Pass a T3 thread ID or link.")
     if args.command == "hook":
@@ -92,14 +107,11 @@ def main():
             print("{}")
     elif args.command == "stop":
         stop(home)
-    elif args.command in ("mute", "unmute", "status"):
-        if args.command == "mute":
-            muted.touch()
-            stop(home)
-        if args.command == "unmute":
-            muted.unlink(missing_ok=True)
-        print("Mute is on." if muted.exists() else "Mute is off.")
-        print(f"Runtime: {home}")
+    elif args.command in ("toggle", "on", "off", "mute", "unmute", "status"):
+        enabled = automatic_playback(home, args.command)
+        print("Automatic playback on" if enabled else "Automatic playback off")
+        if args.command == "status":
+            print(f"Runtime: {home}")
     else:
         if args.command == "read":
             markdown = latest_reply(snapshot(args.thread))

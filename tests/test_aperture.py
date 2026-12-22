@@ -65,7 +65,12 @@ class ControlTests(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.home = Path(temp.name)
-        env = patch.dict(os.environ, T3CODE_THREAD_ID="example")
+        env = patch.dict(
+            os.environ,
+            T3CODE_THREAD_ID="example",
+            CODEX_INTERNAL_ORIGINATOR_OVERRIDE="",
+            T3CODE_CLI_PATH="",
+        )
         env.start()
         self.addCleanup(env.stop)
 
@@ -97,6 +102,34 @@ class ControlTests(unittest.TestCase):
         (self.home / "muted").touch()
         cli.on_event(self.home, event)
         queue.assert_called_once_with(self.home, "All done.")
+
+    @patch.object(cli, "queue")
+    def test_host_can_fire_hooks_without_a_shell_thread_id(self, queue):
+        event = {"hook_event_name": "Stop", "last_assistant_message": "Done."}
+        with patch.dict(os.environ, T3CODE_THREAD_ID="", T3CODE_CLI_PATH="/bin/t3"):
+            cli.on_event(self.home, event)
+            queue.assert_not_called()
+            with patch.dict(os.environ, CODEX_INTERNAL_ORIGINATOR_OVERRIDE="T3 Code"):
+                cli.on_event(self.home, event)
+            queue.assert_called_once_with(self.home, "Done.")
+
+    @patch.object(cli, "queue")
+    def test_toggle_cancels_then_resumes_automatic_speech(self, queue):
+        event = {"hook_event_name": "Stop", "last_assistant_message": "Done."}
+        token = playback.claim(self.home)
+        self.assertFalse(cli.automatic_playback(self.home, "toggle"))
+        self.assertFalse(playback.current(self.home, token))
+        cli.on_event(self.home, event)
+        queue.assert_not_called()
+        self.assertTrue(cli.automatic_playback(self.home, "toggle"))
+        cli.on_event(self.home, event)
+        queue.assert_called_once_with(self.home, "Done.")
+
+    def test_explicit_controls_are_idempotent(self):
+        for command in ["off", "mute", "off", "status"]:
+            self.assertFalse(cli.automatic_playback(self.home, command))
+        for command in ["on", "unmute", "on", "status"]:
+            self.assertTrue(cli.automatic_playback(self.home, command))
 
     def test_latest_playback_wins_and_prompt_stops_it(self):
         for event in ("UserPromptSubmit", "Interrupt"):
