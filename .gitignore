@@ -1,0 +1,10 @@
+.DS_Store
+.venv/
+.local/
+__pycache__/
+*.py[cod]
+*.wav
+*.onnx
+*.tar.bz2
+*.egg-info/
+.ruff_cache/
