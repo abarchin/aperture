@@ -2,16 +2,13 @@
 """Cross-platform installer and uninstaller for Aperture (macOS, Linux, Windows)."""
 
 import argparse
-import hashlib
 import os
 import plistlib
 import shlex
 import shutil
 import subprocess
 import sys
-import tarfile
 import tempfile
-import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -19,37 +16,15 @@ SRC = ROOT / "src" / "aperture"
 sys.path.insert(0, str(SRC))
 
 from launch import data_dir, interpreter, windowless_interpreter
-from speech import VOICE
+from voices import DEFAULT_VOICE, ensure_voice
 
-DIGEST = "fa2b82a4984468081db8cebbaa7c0b1e008492ac2b4276d7f628d6141b6a2d1c"
-URL = f"https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/{VOICE}.tar.bz2"
 MACOS_LABEL = "com.aperture.listener"
 WIN_RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 WIN_RUN_NAME = "Aperture"
 
 
 def install_voice(home: Path):
-    marker = ".verified-" + DIGEST
-    target = home / VOICE
-    if (target / marker).is_file():
-        return
-    if target.exists():
-        raise SystemExit(f"Unverified model at {target}. Move it aside and retry.")
-    with tempfile.TemporaryDirectory(dir=home) as temp:
-        archive = Path(temp) / "voice.tar.bz2"
-        print("Downloading the English GLaDOS voice model (61 MB)…", flush=True)
-        with (
-            urllib.request.urlopen(URL, timeout=120) as response,
-            archive.open("wb") as file,
-        ):
-            shutil.copyfileobj(response, file)
-        with archive.open("rb") as file:
-            if hashlib.file_digest(file, "sha256").hexdigest() != DIGEST:
-                raise SystemExit("Voice checksum mismatch. The download was discarded.")
-        with tarfile.open(archive, "r:bz2") as bundle:
-            bundle.extractall(temp, filter="data")
-        (Path(temp) / VOICE / marker).touch()
-        (Path(temp) / VOICE).rename(target)
+    ensure_voice(home, DEFAULT_VOICE)
 
 
 def install_runtime(home: Path):
