@@ -107,15 +107,14 @@ Set `APERTURE_HOME` to override the runtime directory or `T3CODE_HOME` if your T
 
 | Command | Effect |
 | --- | --- |
-| `aperture voice [glados\|jarvis\|cortana]` | List available voices or switch the active voice (downloads & verifies on first use) |
 | `aperture toggle` | Switch automatic playback on or off |
 | `aperture on` / `aperture off` | Enable or silence automatic playback (`unmute` / `mute` also work) |
 | `aperture stop` | Cancel the currently playing reply |
-| `aperture status` | Show playback state, active voice, listener status, runtime path, and T3 database path |
+| `aperture status` | Show playback state, listener status, runtime path, and T3 database path |
 | `aperture start` / `aperture quit` | Start or stop the background listener and visual toggle |
 | `aperture listen` | Run the listener in the foreground (useful for debugging) |
-| `aperture speak [--voice NAME] [--output file.wav]` | Read Markdown from stdin (or save to WAV) |
-| `aperture read [thread] [--voice NAME] [--output file.wav]` | Read the latest completed reply from a T3 thread link or ID |
+| `aperture speak [--output file.wav]` | Read Markdown from stdin (or save to WAV) |
+| `aperture read [thread] [--output file.wav]` | Read the latest completed reply from a T3 thread link or ID |
 
 ## Tests
 

@@ -13,7 +13,6 @@ from feed import database
 from launch import data_dir
 from playback import automatic_playback, claim, play, stop
 from speech import spoken_text, synthesize, write_wav
-from voices import VOICES, active_voice, set_voice, voice_installed
 
 
 def latest_reply(snapshot):
@@ -50,13 +49,13 @@ def snapshot(thread):
 
 def main():
     parser = argparse.ArgumentParser(
-        prog="aperture", description="Read T3 Code replies locally in character voices."
+        prog="aperture", description="Read T3 Code replies locally in GLaDOS's voice."
     )
     commands = parser.add_subparsers(dest="command", required=True)
     for name, help_text in [
         ("stop", "stop the current reply"),
         ("toggle", "switch automatic playback on or off"),
-        ("status", "show automatic playback, voice, and listener status"),
+        ("status", "show automatic playback and listener status"),
         ("start", "start the background listener and visual toggle"),
         ("listen", "listen to local T3 messages in the foreground"),
         ("quit", "exit the listener until started again or next login"),
@@ -66,17 +65,12 @@ def main():
         "off", aliases=["mute"], help="stop and silence automatic playback"
     )
     commands.add_parser("on", aliases=["unmute"], help="enable automatic playback")
-    voice = commands.add_parser("voice", help="list or switch the active voice")
-    voice.add_argument("name", nargs="?", choices=sorted(VOICES), help="voice to activate")
     speak = commands.add_parser("speak", help="read Markdown from stdin")
     read = commands.add_parser("read", help="read the latest completed T3 reply")
     read.add_argument("thread", nargs="?", default=os.getenv("T3CODE_THREAD_ID"))
     for source in (read, speak):
         source.add_argument(
             "--output", type=Path, help="write a WAV instead of playing"
-        )
-        source.add_argument(
-            "--voice", choices=sorted(VOICES), help="override the active voice for this command"
         )
     args = parser.parse_args()
     home = data_dir()
@@ -91,17 +85,6 @@ def main():
         listener.shutdown(home)
     elif args.command == "stop":
         stop(home)
-    elif args.command == "voice":
-        if args.name:
-            selected = set_voice(home, args.name)
-            stop(home)
-            print(f"Active voice: {selected} — {VOICES[selected]['description']}")
-        else:
-            current = active_voice(home)
-            for name, spec in VOICES.items():
-                marker = "*" if name == current else " "
-                state = "installed" if voice_installed(home, name) else "available"
-                print(f"{marker} {name:8s} [{state:9s}] {spec['description']}")
     elif args.command in ("toggle", "on", "off", "mute", "unmute", "status"):
         enabled = automatic_playback(home, args.command)
         print("Automatic playback on" if enabled else "Automatic playback off")
@@ -111,7 +94,6 @@ def main():
                 state = status.read_text(encoding="utf-8") if status.is_file() else "Starting"
             else:
                 state = "Stopped"
-            print(f"Voice: {active_voice(home)}")
             print(f"Listener: {state}")
             print(f"Runtime: {home}")
             print(f"T3 data: {database()}")
@@ -126,9 +108,9 @@ def main():
             text = spoken_text(markdown)
             if not text:
                 parser.error("No speakable text.")
-            write_wav(args.output, synthesize(home, text, voice=args.voice))
+            write_wav(args.output, synthesize(home, text))
         else:
-            play(home, claim(home), markdown, voice=args.voice)
+            play(home, claim(home), markdown)
 
 
 if __name__ == "__main__":

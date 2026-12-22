@@ -1,12 +1,9 @@
-import hashlib
-import json
 import os
 import subprocess
 import sys
 import tempfile
 import unittest
 import wave
-import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
@@ -17,7 +14,6 @@ import controls
 import launch
 import playback
 import speech
-import voices
 
 
 def turn(run="abc", state="completed", text="The build passed.", streaming=False):
@@ -99,7 +95,7 @@ class PlaybackAndPlatformTests(unittest.TestCase):
     def test_cancel_during_inference(self):
         token = playback.claim(self.home)
 
-        def generate(*args, **kwargs):
+        def generate(*args):
             playback.stop(self.home)
             yield 22050, bytes(80)
 
@@ -203,72 +199,6 @@ class PlaybackAndPlatformTests(unittest.TestCase):
         self.assertEqual(on_icon.size, (64, 64))
         self.assertEqual(off_icon.size, (64, 64))
         self.assertNotEqual(on_icon.tobytes(), off_icon.tobytes())
-
-    def test_voice_conversion_and_selection(self):
-        cfg = {
-            "audio": {"sample_rate": 22050},
-            "espeak": {"voice": "en-gb-x-rp"},
-            "num_speakers": 1,
-            "inference": {"noise_scale": 0.35, "length_scale": 1.1, "noise_w": 0.5},
-            "phoneme_id_map": {" ": [3], "a": [14], "$": [2]},
-        }
-        tokens = voices.piper_tokens(cfg)
-        self.assertEqual(tokens, "  3\n$ 2\na 14\n")
-        meta = voices.piper_metadata(cfg)
-        self.assertEqual(meta["voice"], "en-gb-x-rp")
-        self.assertEqual(meta["sample_rate"], "22050")
-        encoded = voices.encode_onnx_metadata(meta)
-        self.assertIn(b"en-gb-x-rp", encoded)
-        self.assertIn(b"model_type", encoded)
-
-        # Default voice when no file exists.
-        self.assertEqual(voices.active_voice(self.home), "glados")
-        with self.assertRaises(ValueError):
-            voices.set_voice(self.home, "unknown-voice")
-
-        # Switching persists active voice and reads Piper inference scales.
-        jarvis_dir = self.home / voices.VOICES["jarvis"]["folder"]
-        jarvis_dir.mkdir()
-        (jarvis_dir / (".verified-" + voices.VOICES["jarvis"]["onnx_sha256"])).touch()
-        (jarvis_dir / "en_GB-jarvis-high.onnx.json").write_text(
-            '{"inference": {"noise_scale": 0.35, "length_scale": 1.1, "noise_w": 0.5}}',
-            encoding="utf-8",
-        )
-        self.assertEqual(voices.set_voice(self.home, "jarvis"), "jarvis")
-        self.assertEqual(voices.active_voice(self.home), "jarvis")
-        resolved = voices.voice_config(self.home)
-        self.assertEqual(resolved["name"], "jarvis")
-        self.assertAlmostEqual(resolved["noise_scale"], 0.35)
-        self.assertAlmostEqual(resolved["length_scale"], 1.1)
-        self.assertAlmostEqual(resolved["noise_scale_w"], 0.5)
-
-    def test_piper_zip_voice_installation_and_checksum(self):
-        # Provide shared espeak-ng-data as installed by default voice.
-        voices.espeak_data_dir(self.home).mkdir(parents=True)
-        archive = self.home / "cortana.zip"
-        cfg = {
-            "audio": {"sample_rate": 22050},
-            "espeak": {"voice": "en-us"},
-            "num_speakers": 1,
-            "inference": {"noise_scale": 0.667, "length_scale": 1.0, "noise_w": 0.8},
-            "phoneme_id_map": {" ": [3], "a": [14]},
-        }
-        with zipfile.ZipFile(archive, "w") as bundle:
-            bundle.writestr("en_US-cortana-medium/cortana.onnx", b"FAKEONNX")
-            bundle.writestr("en_US-cortana-medium/cortana.onnx.json", json.dumps(cfg))
-        with archive.open("rb") as handle:
-            digest = hashlib.file_digest(handle, "sha256").hexdigest()
-
-        patched = dict(voices.VOICES["cortana"], sha256=digest)
-        with patch.dict(voices.VOICES, {"cortana": patched}):
-            self.assertEqual(
-                voices.set_voice(self.home, "cortana", archive_path=archive), "cortana"
-            )
-            self.assertTrue(voices.voice_installed(self.home, "cortana"))
-            resolved = voices.voice_config(self.home)
-            self.assertEqual(resolved["name"], "cortana")
-            self.assertIn(b"en-us", resolved["model"].read_bytes())
-            self.assertEqual(resolved["tokens"].read_text(encoding="utf-8"), "  3\na 14\n")
 
 
 if __name__ == "__main__":

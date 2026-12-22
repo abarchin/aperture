@@ -76,7 +76,7 @@ def player_command(path: Path):
     raise RuntimeError("Install pw-play, paplay or aplay, or use --output instead.")
 
 
-def play(home, token, markdown, voice=None):
+def play(home, token, markdown):
     if not current(home, token):
         return
     text = spoken_text(markdown)
@@ -84,7 +84,7 @@ def play(home, token, markdown, voice=None):
         return
     with tempfile.TemporaryDirectory(prefix="audio-", dir=home) as tmp:
         path = Path(tmp) / "chunk.wav"
-        for part in synthesize(home, text, voice=voice):
+        for part in synthesize(home, text):
             if not current(home, token):
                 break
             write_wav(path, iter([part]))

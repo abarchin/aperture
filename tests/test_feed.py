@@ -110,7 +110,7 @@ class ProviderAgnosticFeedTests(unittest.TestCase):
     def test_no_provider_names_in_source_code(self):
         """Ensure core runtime modules never branch on AI provider names."""
         forbidden = ("codex", "claude", "anthropic", "openai", "copilot", "antigravity", "gemini")
-        for module in ("feed.py", "listener.py", "playback.py", "speech.py", "cli.py", "controls.py", "launch.py", "voices.py"):
+        for module in ("feed.py", "listener.py", "playback.py", "speech.py", "cli.py", "controls.py", "launch.py"):
             source = (ROOT / "src" / "aperture" / module).read_text(encoding="utf-8").lower()
             for token in forbidden:
                 self.assertNotIn(token, source, f"Provider token {token!r} found in {module}")
