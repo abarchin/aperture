@@ -107,7 +107,7 @@ Set `APERTURE_HOME` to override the runtime directory or `T3CODE_HOME` if your T
 
 | Command | Effect |
 | --- | --- |
-| `aperture voice [glados\|jarvis]` | List available voices or switch the active voice (downloads & verifies on first use) |
+| `aperture voice [glados\|jarvis\|cortana]` | List available voices or switch the active voice (downloads & verifies on first use) |
 | `aperture toggle` | Switch automatic playback on or off |
 | `aperture on` / `aperture off` | Enable or silence automatic playback (`unmute` / `mute` also work) |
 | `aperture stop` | Cancel the currently playing reply |

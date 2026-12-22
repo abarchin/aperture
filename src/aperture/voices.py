@@ -6,6 +6,7 @@ import shutil
 import tarfile
 import tempfile
 import urllib.request
+import zipfile
 from pathlib import Path
 
 DEFAULT_VOICE = "glados"
@@ -28,6 +29,16 @@ VOICES = {
         "json_url": "https://huggingface.co/vishalrao8/piper-jarvis-high/resolve/main/en_GB-jarvis-high.onnx.json",
         "json_sha256": "8a9d54e6f67a4ee433bf35025d5ad50197ca459fcb4ec3a5b8f140492884dce0",
         "description": "J.A.R.V.I.S. (Iron Man, British English)",
+    },
+    "cortana": {
+        "kind": "piper_zip",
+        "folder": "vits-piper-en_US-cortana-medium",
+        "model": "cortana.onnx",
+        "url": "https://grace-central.net/Projects/piper/en_US-cortana-medium.zip",
+        "sha256": "28df936123fa24f1dc67715815a9723dcdcbb81462ad99f75c4c61f7f101db2e",
+        "onnx_member": "en_US-cortana-medium/cortana.onnx",
+        "json_member": "en_US-cortana-medium/cortana.onnx.json",
+        "description": "Cortana (Halo / Windows, US English)",
     },
 }
 
@@ -79,17 +90,30 @@ def piper_metadata(config: dict) -> dict[str, str]:
     }
 
 
+def _verify_sha256(path: Path, expected_sha256: str):
+    with path.open("rb") as handle:
+        digest = hashlib.file_digest(handle, "sha256").hexdigest()
+    if digest != expected_sha256:
+        path.unlink(missing_ok=True)
+        raise RuntimeError(f"Checksum mismatch for {path.name}. The download was discarded.")
+
+
 def _download_verified(url: str, dest: Path, expected_sha256: str):
     with (
         urllib.request.urlopen(url, timeout=180) as response,
         dest.open("wb") as handle,
     ):
         shutil.copyfileobj(response, handle)
-    with dest.open("rb") as handle:
-        digest = hashlib.file_digest(handle, "sha256").hexdigest()
-    if digest != expected_sha256:
-        dest.unlink(missing_ok=True)
-        raise RuntimeError(f"Checksum mismatch for {dest.name}. The download was discarded.")
+    _verify_sha256(dest, expected_sha256)
+
+
+def _finalize_piper_stage(stage: Path, onnx_path: Path, json_path: Path, marker: str):
+    config = json.loads(json_path.read_text(encoding="utf-8"))
+    # Append Sherpa-ONNX metadata directly to the ONNX protobuf wire stream.
+    with onnx_path.open("ab") as handle:
+        handle.write(encode_onnx_metadata(piper_metadata(config)))
+    (stage / "tokens.txt").write_text(piper_tokens(config), encoding="utf-8")
+    (stage / marker).touch()
 
 
 def active_voice(home: Path) -> str:
@@ -101,12 +125,12 @@ def active_voice(home: Path) -> str:
     return DEFAULT_VOICE
 
 
-def set_voice(home: Path, name: str) -> str:
+def set_voice(home: Path, name: str, archive_path: Path | None = None) -> str:
     name = name.strip().lower()
     if name not in VOICES:
         available = ", ".join(sorted(VOICES))
         raise ValueError(f"Unknown voice {name!r}. Available voices: {available}.")
-    ensure_voice(home, name)
+    ensure_voice(home, name, archive_path=archive_path)
     (home / "voice").write_text(name + "\n", encoding="utf-8")
     return name
 
@@ -121,7 +145,9 @@ def espeak_data_dir(home: Path) -> Path:
     return home / VOICES[DEFAULT_VOICE]["folder"] / "espeak-ng-data"
 
 
-def ensure_voice(home: Path, name: str = DEFAULT_VOICE) -> Path:
+def ensure_voice(
+    home: Path, name: str = DEFAULT_VOICE, archive_path: Path | None = None
+) -> Path:
     if name not in VOICES:
         available = ", ".join(sorted(VOICES))
         raise ValueError(f"Unknown voice {name!r}. Available voices: {available}.")
@@ -137,8 +163,12 @@ def ensure_voice(home: Path, name: str = DEFAULT_VOICE) -> Path:
     if spec["kind"] == "sherpa_tar":
         with tempfile.TemporaryDirectory(dir=home) as temp:
             archive = Path(temp) / "voice.tar.bz2"
-            print(f"Downloading {spec['description']}…", flush=True)
-            _download_verified(spec["url"], archive, spec["sha256"])
+            if archive_path:
+                shutil.copy2(archive_path, archive)
+                _verify_sha256(archive, spec["sha256"])
+            else:
+                print(f"Downloading {spec['description']}…", flush=True)
+                _download_verified(spec["url"], archive, spec["sha256"])
             with tarfile.open(archive, "r:bz2") as bundle:
                 bundle.extractall(temp, filter="data")
             (Path(temp) / spec["folder"] / marker).touch()
@@ -149,6 +179,28 @@ def ensure_voice(home: Path, name: str = DEFAULT_VOICE) -> Path:
     if not espeak_data_dir(home).is_dir():
         ensure_voice(home, DEFAULT_VOICE)
 
+    if spec["kind"] == "piper_zip":
+        with tempfile.TemporaryDirectory(dir=home) as temp:
+            archive = Path(temp) / "voice.zip"
+            if archive_path:
+                shutil.copy2(archive_path, archive)
+                _verify_sha256(archive, spec["sha256"])
+            else:
+                print(f"Downloading {spec['description']}…", flush=True)
+                _download_verified(spec["url"], archive, spec["sha256"])
+            stage = Path(temp) / spec["folder"]
+            stage.mkdir()
+            onnx_path = stage / spec["model"]
+            json_path = stage / (spec["model"] + ".json")
+            with zipfile.ZipFile(archive) as bundle:
+                with bundle.open(spec["onnx_member"]) as src, onnx_path.open("wb") as dst:
+                    shutil.copyfileobj(src, dst)
+                with bundle.open(spec["json_member"]) as src, json_path.open("wb") as dst:
+                    shutil.copyfileobj(src, dst)
+            _finalize_piper_stage(stage, onnx_path, json_path, marker)
+            stage.rename(target)
+        return target
+
     with tempfile.TemporaryDirectory(dir=home) as temp:
         stage = Path(temp) / spec["folder"]
         stage.mkdir()
@@ -157,12 +209,7 @@ def ensure_voice(home: Path, name: str = DEFAULT_VOICE) -> Path:
         print(f"Downloading {spec['description']} (63 MB)…", flush=True)
         _download_verified(spec["json_url"], json_path, spec["json_sha256"])
         _download_verified(spec["onnx_url"], onnx_path, spec["onnx_sha256"])
-        config = json.loads(json_path.read_text(encoding="utf-8"))
-        # Append Sherpa-ONNX metadata directly to the ONNX protobuf wire stream.
-        with onnx_path.open("ab") as handle:
-            handle.write(encode_onnx_metadata(piper_metadata(config)))
-        (stage / "tokens.txt").write_text(piper_tokens(config), encoding="utf-8")
-        (stage / marker).touch()
+        _finalize_piper_stage(stage, onnx_path, json_path, marker)
         stage.rename(target)
     return target
 
