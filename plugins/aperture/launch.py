@@ -1,0 +1,40 @@
+"""Find the private runtime from either a checkout or an installed plugin."""
+
+import os
+import sys
+from pathlib import Path
+
+
+def data_dir():
+    if os.environ.get("APERTURE_HOME"):
+        return Path(os.environ["APERTURE_HOME"]).expanduser().resolve()
+    if sys.platform == "darwin":
+        return Path.home() / "Library/Application Support/Aperture"
+    if sys.platform == "win32":
+        return Path(os.environ["LOCALAPPDATA"]) / "Aperture"
+    return (
+        Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
+        / "aperture"
+    )
+
+
+def interpreter(home):
+    return home / "venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+
+
+def launch():
+    home = data_dir()
+    hook = sys.argv[1:] == ["hook"]
+    if hook and (not os.environ.get("T3CODE_THREAD_ID") or (home / "muted").exists()):
+        return
+    python = str(interpreter(home))
+    if not Path(python).is_file():
+        if hook:
+            return
+        sys.exit("Run the setup script first.")
+    cli = str(Path(__file__).with_name("cli.py").resolve())
+    os.execv(python, [python, "-E", "-s", "-B", "-X", "utf8", cli, *sys.argv[1:]])
+
+
+if __name__ == "__main__":
+    launch()
