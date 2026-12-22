@@ -1,26 +1,21 @@
 # Aperture
 
 ```text
-           .,-:;//;:=,
-       . :H@@@MM@M#H/.,+%;,
-    ,/X+ +M@@M@MM%=,-%HMMM@X/,
-  -+@MM; $M@@MH+-,;XMMMM@MMMM@+-           _    ____  _____ ____ _____ _   _ ____  _____
- ;@M@@M- XM@X;. -+XXXXXHHH@M@M#@/.        / \  |  _ \| ____|  _ \_   _| | | |  _ \| ____|
-,%MM@@MH ,@%=            .---=-=:=,.     / _ \ | |_) |  _| | |_) || | | | | | |_) |  _|
-=@#@@@MX .,              -%HX$$%%%+;    / ___ \|  __/| |___|  _ < | | | |_| |  _ <| |___
-=-./@M@M$                 .;@MMMM@MM:  /_/   \_\_|   |_____|_| \_\|_|  \___/|_| \_\_____|
-X@/ -$MM/                   .+MM@@@M$
-,@M@H: :@:                   . =X#@@@@-  Offline T3 Code Voice - GLaDOS & Halo Cortana
-,@@@MMX, .                    /H- ;@M@M= We do what we must because we can.
-.H@@@@M@+,                    %MM+..%#$.
- /MMMM@MMH/.                  XM@MH; =;
-  /%+%$XHH@$=              , .H@@@@MX,
-   .=--------.           -%H.,@@@@@MX,
-   .%MM@@@HHHXX$$$%+- .:$MMX =M@@MM%.
-     =XMMM@MM@MM#H;,-+HMM@M+ /MMMX=
-       =%@M@M#@$-.=$@MM@@@M; %M%=
-         ,:+$+-,/H#MMMMMMM@= =,
-               =++%%%%+/:-.
+            ▄████████▄▄
+      ▄▄████▄▄▀▀███████▄▀█▄▄
+    ▄██████████▄▄▀▀█████ ████▄
+  ▄██████▀▀▀▀▀▀     ▀▀██ ▀█████▄
+  █▄▄▄▄▄█▀              ▀ ██████      ▄███▄ ████▄ █████ ████▄ █████ █   █ ████▄ █████
+ ███████▀                 █████ █▄    █▄▄▄█ █▄▄▄█ █▄▄▄  █▄▄▄▀   █   █   █ █▄▄▄▀ █▄▄▄
+██████▀                    ██▀▄███    █   █ █     █▄▄▄▄ █   █   █   ▀███▀ █   █ █▄▄▄▄
+█████ ▄                    ▀ █████
+███▀▄██▄                   ▄██████    Offline T3 Code Voice · GLaDOS & Halo Cortana
+▀█ ▄████                 ▄███████     We do what we must because we can.
+  ██████ ▄              ▄█▀▀▀▀▀▀
+  ▀██████ ██▄▄     ▄▄▄▄▄▄▄█████▀
+    ▀████ █████▄▄▀▀██████████▀
+      ▀▀█▄▀███████▄▄▀▀████▀▀
+           ▀▀████████▀
 ```
 
 Aperture automatically reads your **T3 Code** progress updates and final replies aloud in local, offline **GLaDOS** or **Halo: Combat Evolved Cortana** voices on **macOS, Windows, and Linux**.
