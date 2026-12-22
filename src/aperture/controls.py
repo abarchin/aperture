@@ -2,18 +2,21 @@
 
 import math
 import os
+import shutil
 import subprocess
 import sys
+from pathlib import Path
 
 from playback import automatic_playback, stop
+from voices import VOICES, active_voice, set_voice, voice_installed
 
 
-def shutter(enabled):
+def shutter(enabled, size=64):
     from PIL import Image, ImageDraw
 
     image = Image.new("RGBA", (520, 520))
     draw = ImageDraw.Draw(image)
-    color = "#19bfff" if enabled else "#9299a1"
+    color = "#ffffff" if enabled else "#9299a1"
     for index in range(8):
         angle = math.pi * index / 4
 
@@ -36,7 +39,7 @@ def shutter(enabled):
         draw.polygon(blade, color)
     if not enabled:
         draw.line((55, 55, 465, 465), fill="#e24a38", width=48)
-    return image.resize((64, 64), Image.Resampling.LANCZOS)
+    return image.resize((size, size), Image.Resampling.LANCZOS)
 
 
 class Tray:
@@ -45,6 +48,17 @@ class Tray:
 
         self.home = home
         self.enabled = None
+        self.voice = None
+        voice_items = [
+            pystray.MenuItem(
+                spec["description"],
+                self._select_voice(name),
+                radio=True,
+                checked=self._is_voice_active(name),
+                enabled=self._is_voice_installed(name),
+            )
+            for name, spec in VOICES.items()
+        ]
         self.icon = pystray.Icon(
             "Aperture",
             menu=pystray.Menu(
@@ -54,11 +68,26 @@ class Tray:
                     default=True,
                     checked=lambda item: self.enabled,
                 ),
+                pystray.MenuItem("Voice", pystray.Menu(*voice_items)),
                 pystray.MenuItem("Stop speaking", lambda icon=None, item=None: stop(home)),
             ),
         )
         self.refresh()
         self.icon.run_detached()
+
+    def _select_voice(self, name):
+        def handler(icon=None, item=None):
+            set_voice(self.home, name)
+            stop(self.home)
+            self.refresh()
+
+        return handler
+
+    def _is_voice_active(self, name):
+        return lambda item: self.voice == name
+
+    def _is_voice_installed(self, name):
+        return lambda item: voice_installed(self.home, name)
 
     def toggle(self, icon=None, item=None):
         automatic_playback(self.home, "toggle")
@@ -66,10 +95,12 @@ class Tray:
 
     def refresh(self):
         enabled = not (self.home / "muted").exists()
-        if self.enabled != enabled:
+        voice = active_voice(self.home)
+        if self.enabled != enabled or self.voice != voice:
             self.enabled = enabled
+            self.voice = voice
             self.icon.icon = shutter(enabled)
-            self.icon.title = "Aperture is on" if enabled else "Aperture is off"
+            self.icon.title = f"Aperture is on ({voice})" if enabled else "Aperture is off"
             self.icon.update_menu()
 
     def close(self):
@@ -101,11 +132,83 @@ class Menu:
                 self.process.wait()
 
 
+class LinuxTray:
+    """Native StatusNotifierItem tray via system Python (PyQt6 / AppIndicator3)."""
+
+    def __init__(self, home):
+        helper = Path(__file__).with_name("linux_tray.py").resolve()
+        if not helper.is_file():
+            raise FileNotFoundError(helper)
+        system_python = self._find_system_python()
+        if not system_python:
+            raise RuntimeError("No system Python with PyQt6 or AppIndicator3 found.")
+        home = Path(home)
+        shutter(True, size=128).save(home / "tray-on.png")
+        shutter(False, size=128).save(home / "tray-off.png")
+        self.process = subprocess.Popen(
+            [system_python, str(helper), str(home), str(os.getpid())],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+
+    @staticmethod
+    def _find_system_python() -> str | None:
+        candidates = []
+        for path in ("/usr/bin/python3", shutil.which("python3")):
+            if path and Path(path).is_file() and path not in candidates:
+                candidates.append(path)
+        probe = (
+            "import importlib.util, sys\n"
+            "ok = importlib.util.find_spec('PyQt6') is not None\n"
+            "if not ok and importlib.util.find_spec('gi') is not None:\n"
+            "    import gi\n"
+            "    for ns in ('AyatanaAppIndicator3', 'AppIndicator3'):\n"
+            "        try:\n"
+            "            gi.require_version(ns, '0.1')\n"
+            "            ok = True\n"
+            "            break\n"
+            "        except ValueError:\n"
+            "            pass\n"
+            "sys.exit(0 if ok else 1)\n"
+        )
+        for py in candidates:
+            result = subprocess.run(
+                [py, "-c", probe],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=5,
+                check=False,
+            )
+            if result.returncode == 0:
+                return py
+        return None
+
+    def refresh(self):
+        self.process.poll()
+
+    def close(self):
+        if self.process.poll() is None:
+            self.process.terminate()
+            try:
+                self.process.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
+                self.process.wait()
+
+
 def start_control(home):
     try:
         if sys.platform == "darwin":
             return Menu(home)
-        if os.name == "nt" or os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"):
+        if sys.platform.startswith("linux") and (
+            os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")
+        ):
+            try:
+                return LinuxTray(home)
+            except Exception:  # noqa: BLE001
+                return Tray(home)
+        if os.name == "nt":
             return Tray(home)
     except Exception:  # noqa: BLE001
         # Headless sessions and desktops without a tray still support the CLI.

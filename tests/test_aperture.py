@@ -14,6 +14,7 @@ import controls
 import launch
 import playback
 import speech
+import voices
 
 
 def turn(run="abc", state="completed", text="The build passed.", streaming=False):
@@ -95,7 +96,7 @@ class PlaybackAndPlatformTests(unittest.TestCase):
     def test_cancel_during_inference(self):
         token = playback.claim(self.home)
 
-        def generate(*args):
+        def generate(*args, **kwargs):
             playback.stop(self.home)
             yield 22050, bytes(80)
 
@@ -199,6 +200,98 @@ class PlaybackAndPlatformTests(unittest.TestCase):
         self.assertEqual(on_icon.size, (64, 64))
         self.assertEqual(off_icon.size, (64, 64))
         self.assertNotEqual(on_icon.tobytes(), off_icon.tobytes())
+
+
+class VoiceTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.home = Path(temp.name) / "home"
+        self.home.mkdir()
+        self.src = Path(temp.name) / "models"
+        self.src.mkdir()
+        # Fake installed default voice (provides espeak-ng-data)
+        glados_dir = self.home / voices.VOICES["glados"]["folder"]
+        (glados_dir / "espeak-ng-data").mkdir(parents=True)
+        (glados_dir / "en_US-glados.onnx").write_bytes(b"glados-onnx")
+        (glados_dir / "tokens.txt").write_text("_ 0\n", encoding="utf-8")
+        (glados_dir / (".verified-" + voices.VOICES["glados"]["sha256"])).touch()
+
+    def test_default_voice_and_unknown_voice(self):
+        self.assertEqual(voices.active_voice(self.home), "glados")
+        self.assertTrue(voices.voice_installed(self.home, "glados"))
+        self.assertFalse(voices.voice_installed(self.home, "cortana"))
+        with self.assertRaises(ValueError):
+            voices.set_voice(self.home, "wheatley")
+
+    def test_import_local_piper_cortana_and_switch(self):
+        onnx_src = self.src / "en_US-cortana-halo-medium.onnx"
+        json_src = self.src / "en_US-cortana-halo-medium.onnx.json"
+        onnx_src.write_bytes(b"RAW-ONNX-MODEL-BYTES")
+        json_src.write_text(
+            '{"audio":{"sample_rate":22050},"espeak":{"voice":"en-us"},'
+            '"num_speakers":1,"inference":{"noise_scale":0.5,"noise_w":0.6,"length_scale":1.05},'
+            '"phoneme_id_map":{"_":[0]," ":[3],"a":[14],"aɪ":[161],"oʊ":[165]}}',
+            encoding="utf-8",
+        )
+
+        selected = voices.set_voice(self.home, "cortana", source_path=onnx_src)
+        self.assertEqual(selected, "cortana")
+        self.assertEqual(voices.active_voice(self.home), "cortana")
+        self.assertTrue(voices.voice_installed(self.home, "cortana"))
+
+        cfg = voices.voice_config(self.home)
+        self.assertEqual(cfg["name"], "cortana")
+        self.assertEqual(cfg["data_dir"], voices.espeak_data_dir(self.home))
+        self.assertAlmostEqual(cfg["noise_scale"], 0.5)
+        self.assertAlmostEqual(cfg["noise_scale_w"], 0.6)
+        self.assertAlmostEqual(cfg["length_scale"], 1.05)
+
+        installed_onnx = cfg["model"].read_bytes()
+        self.assertTrue(installed_onnx.startswith(b"RAW-ONNX-MODEL-BYTES"))
+        self.assertIn(b"model_type", installed_onnx)
+        self.assertIn(b"has_espeak", installed_onnx)
+        self.assertEqual(
+            cfg["tokens"].read_text(encoding="utf-8"),
+            "  3\n_ 0\na 14\n",
+        )
+
+        # Re-importing an already-converted ONNX does not duplicate metadata.
+        size_before = cfg["model"].stat().st_size
+        voices.set_voice(self.home, "cortana", source_path=cfg["model"])
+        self.assertEqual(cfg["model"].stat().st_size, size_before)
+
+        # Switch back to glados.
+        voices.set_voice(self.home, "glados")
+        self.assertEqual(voices.active_voice(self.home), "glados")
+
+    def test_import_piper_tar_archive(self):
+        import tarfile
+
+        onnx_src = self.src / "en_US-cortana-halo-medium.onnx"
+        json_src = self.src / "en_US-cortana-halo-medium.onnx.json"
+        onnx_src.write_bytes(b"ARCHIVE-ONNX-BYTES")
+        json_src.write_text(
+            '{"audio":{"sample_rate":22050},"espeak":{"voice":"en-us"},'
+            '"num_speakers":1,"inference":{"noise_scale":0.38,"noise_w":0.48,"length_scale":1.0},'
+            '"phoneme_id_map":{"_":[0]," ":[3],"a":[14],"aɪ":[161]}}',
+            encoding="utf-8",
+        )
+        archive = self.src / "cortana.tar.bz2"
+        with tarfile.open(archive, "w:bz2") as bundle:
+            bundle.add(onnx_src, arcname="vits-piper-en_US-cortana-halo/en_US-cortana-halo-medium.onnx")
+            bundle.add(json_src, arcname="vits-piper-en_US-cortana-halo/en_US-cortana-halo-medium.onnx.json")
+
+        selected = voices.set_voice(self.home, "cortana", source_path=archive)
+        self.assertEqual(selected, "cortana")
+        cfg = voices.voice_config(self.home)
+        self.assertAlmostEqual(cfg["noise_scale"], 0.38)
+        self.assertAlmostEqual(cfg["noise_scale_w"], 0.48)
+        self.assertEqual(cfg["tokens"].read_text(encoding="utf-8"), "  3\n_ 0\na 14\n")
+
+    def test_active_voice_falls_back_if_uninstalled(self):
+        (self.home / "voice").write_text("cortana\n", encoding="utf-8")
+        self.assertEqual(voices.active_voice(self.home), "glados")
 
 
 if __name__ == "__main__":

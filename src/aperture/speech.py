@@ -5,7 +5,9 @@ import textwrap
 import wave
 from pathlib import Path
 
-VOICE = "vits-piper-en_US-glados"
+from voices import VOICES, voice_config
+
+VOICE = VOICES["glados"]["folder"]
 URL = re.compile(r"(?i)\b(?:https?://|www\.)[^\s<>]+")
 
 
@@ -49,22 +51,27 @@ def chunks(text: str, limit: int = 250):
         yield current
 
 
-def synthesize(home: Path, text: str):
+def synthesize(home: Path, text: str, voice: str | None = None):
     """Yield (sample rate, PCM16 bytes) for each part of the answer."""
     import numpy as np
     import sherpa_onnx as sh
 
-    folder = home / VOICE
+    cfg = voice_config(home, voice)
     vits = sh.OfflineTtsVitsModelConfig(
-        model=str(folder / "en_US-glados.onnx"),
-        tokens=str(folder / "tokens.txt"),
-        data_dir=str(folder / "espeak-ng-data"),
+        model=str(cfg["model"]),
+        tokens=str(cfg["tokens"]),
+        data_dir=str(cfg["data_dir"]),
+        noise_scale=cfg["noise_scale"],
+        noise_scale_w=cfg["noise_scale_w"],
+        length_scale=cfg["length_scale"],
     )
     config = sh.OfflineTtsConfig(
         model=sh.OfflineTtsModelConfig(vits=vits, num_threads=2, provider="cpu")
     )
     if not config.validate():
-        raise RuntimeError("Voice files are missing or invalid. Run setup again.")
+        raise RuntimeError(
+            f"Voice files for {cfg['name']!r} are missing or invalid. Run `aperture voice {cfg['name']}`."
+        )
     engine = sh.OfflineTts(config)
     for part in chunks(text):
         audio = engine.generate(part, sid=0, speed=1.0)

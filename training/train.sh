@@ -12,19 +12,19 @@ DATASET_DIR="$TRAIN_DIR/cortana-dataset"
 WORK_DIR="${WORK_DIR:-$TRAIN_DIR/work}"
 OUT_DIR="${OUT_DIR:-$TRAIN_DIR/out}"
 
-EPOCHS="${EPOCHS:-800}"
+EPOCHS="${EPOCHS:-1000}"
 BATCH_SIZE="${BATCH_SIZE:-32}"
+TORCH_VERSION="${TORCH_VERSION:-2.10.0}"
 BASE_CKPT_URL="https://huggingface.co/datasets/rhasspy/piper-checkpoints/resolve/main/en/en_US/lessac/medium/epoch%3D2164-step%3D1355540.ckpt"
 
 echo "==> Checking prerequisites"
 missing=()
-for bin in git curl python3 cmake ninja gcc espeak-ng; do
+for bin in git curl cmake ninja gcc; do
   command -v "$bin" >/dev/null 2>&1 || missing+=("$bin")
 done
 if [ "${#missing[@]}" -gt 0 ]; then
   echo "Missing required tools: ${missing[*]}"
-  echo "On Ubuntu/Debian, install them with:"
-  echo "  sudo apt-get update && sudo apt-get install -y build-essential cmake ninja-build espeak-ng python3-venv python3-dev curl git"
+  echo "Install build tools (gcc, cmake, ninja, git, curl) first."
   exit 1
 fi
 
@@ -39,7 +39,8 @@ mkdir -p "$WORK_DIR/cache" "$OUT_DIR"
 if [ ! -f "$DATASET_DIR/metadata.csv" ]; then
   echo "==> Extracting dataset archive"
   mkdir -p "$DATASET_DIR"
-  tar -xzf "$DATASET_TAR" -C "$DATASET_DIR"
+  tar --no-same-owner -xzf "$DATASET_TAR" -C "$DATASET_DIR"
+  find "$DATASET_DIR" -name '._*' -delete
 fi
 
 echo "==> Dataset ready: $(wc -l < "$DATASET_DIR/metadata.csv") utterances"
@@ -52,15 +53,25 @@ fi
 
 cd piper1-gpl
 if [ ! -d .venv ]; then
-  echo "==> Creating Python training venv"
-  python3 -m venv .venv
+  echo "==> Creating Python 3.12 training venv"
+  if command -v uv >/dev/null 2>&1; then
+    uv venv --python 3.12 --seed .venv
+  else
+    python3 -m venv .venv
+  fi
 fi
 # shellcheck disable=SC1091
 source .venv/bin/activate
 
-echo "==> Installing training dependencies and building monotonic_align"
-python3 -m pip install --upgrade pip
-python3 -m pip install -e '.[train]'
+echo "==> Installing training dependencies and building monotonic_align + espeakbridge"
+if command -v uv >/dev/null 2>&1; then
+  uv pip install -e '.[train]'
+  uv pip install "torch==$TORCH_VERSION"
+else
+  python3 -m pip install --upgrade pip
+  python3 -m pip install -e '.[train]'
+  python3 -m pip install "torch==$TORCH_VERSION"
+fi
 ./build_monotonic_align.sh
 python3 setup.py build_ext --inplace
 
@@ -73,7 +84,7 @@ echo "==> Starting fine-tuning (epochs=$EPOCHS, batch_size=$BATCH_SIZE)"
 echo "    Tip: monitor progress in another terminal with:"
 echo "      source $WORK_DIR/piper1-gpl/.venv/bin/activate && tensorboard --logdir $WORK_DIR/piper1-gpl/lightning_logs"
 
-python3 -m piper_tts.train fit \
+python3 -u -m piper_tts.train fit \
   --data.voice_name "en_US-cortana-halo" \
   --data.csv_path "$DATASET_DIR/metadata.csv" \
   --data.audio_dir "$DATASET_DIR/wavs" \
@@ -82,10 +93,17 @@ python3 -m piper_tts.train fit \
   --data.cache_dir "$WORK_DIR/cache" \
   --data.config_path "$OUT_DIR/en_US-cortana-halo-medium.onnx.json" \
   --data.batch_size "$BATCH_SIZE" \
+  --data.validation_split 0.05 \
+  --data.num_test_examples 8 \
+  --data.num_workers 4 \
+  --data.trim_silence false \
+  --data.length_bucketing true \
   --model.warmstart_ckpt "$WORK_DIR/base.ckpt" \
-  --trainer.max_epochs "$EPOCHS"
+  --trainer.max_epochs "$EPOCHS" \
+  --trainer.check_val_every_n_epoch 5 \
+  --trainer.log_every_n_steps 10
 
-LATEST_CKPT=$(ls -t lightning_logs/version_*/checkpoints/*.ckpt | head -1)
+LATEST_CKPT=$(ls -t lightning_logs/version_*/checkpoints/last.ckpt lightning_logs/version_*/checkpoints/*.ckpt 2>/dev/null | head -1)
 echo "==> Exporting ONNX model from $LATEST_CKPT"
 python3 -m piper_tts.train.export_onnx \
   --checkpoint "$LATEST_CKPT" \

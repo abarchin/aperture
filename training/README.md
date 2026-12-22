@@ -1,80 +1,53 @@
 # Training Halo: CE Cortana on Linux (RTX 4090)
 
-Everything needed to fine-tune a custom **Halo: Combat Evolved Cortana** Piper VITS voice is bundled in this folder.
+Everything needed to reproduce or further fine-tune the custom **Halo: Combat Evolved Cortana** Piper VITS voice is bundled in this folder.
 
-## What's already prepared
+> **Pre-trained model ready:** You do **not** need to retrain to use Cortana in Aperture — the trained model (`epoch=909`, `val_mel=0.3884`, UTMOS22 `4.241`, Calm inference preset `noise_scale=0.38`, `noise_w=0.48`) is published on the [`voices-v1` GitHub Release](https://github.com/abarchin/aperture/releases/tag/voices-v1) and installs automatically via `aperture voice cortana`.
 
-- `cortana-dataset.tar.gz` (45 MB) contains:
+## What's bundled here
+
+- `cortana-dataset.tar.gz` (45 MB):
   - **386 studio-clean clips** (`wavs/cortana_0001.wav` – `cortana_0386.wav`, 21.7 minutes total) extracted from *Over 300 Cortana Quotes from Halo: Combat Evolved* (`00:00–23:50`, excluding the noisy last 4 minutes).
   - **22,050 Hz, 16-bit mono PCM**, RMS-normalized (`-18 dBFS`, `-1.5 dBFS` peak ceiling) with clean 120 ms edge padding.
-  - **`metadata.csv`** — all 386 clips transcribed with Whisper Large v3 Turbo, audited (zero flagged clips), numbers spelled out, pipe-delimited (`filename|transcript`).
-  - **`best_reference_clips/`** — 3 clean 7–9 s calm clips in case you also want to test zero-shot voice cloning later.
-- `train.sh` — automated fine-tuning + ONNX export script tuned for an **RTX 4090** (`batch_size=32`, `epochs=800`).
+  - **`metadata.csv`** — all 386 clips transcribed with Whisper Large v3 Turbo, audited, numbers spelled out, pipe-delimited (`filename|transcript`).
+  - **`best_reference_clips/`** — 3 clean 7–9 s calm clips for reference or zero-shot experiments.
+- `train.sh` — automated fine-tuning + ONNX export script tuned for an **RTX 4090** (`batch_size=32`, `epochs=1000`, `torch==2.10.0`, length bucketing enabled).
 
----
+## Retraining on a Linux NVIDIA GPU
 
-## Step-by-step on your Linux RTX 4090 PC
+### 1. Build prerequisites
 
-### 1. Clone the repo
-
-```bash
-git clone git@github.com:abarchin/aperture.git
-cd aperture
-```
-
-### 2. Install build prerequisites (Ubuntu / Debian)
+Only `git`, `curl`, `gcc`, `cmake`, `ninja`, and `uv` (or Python 3.12) are required — `OHF-Voice/piper1-gpl` builds `espeak-ng` from source via CMake automatically.
 
 ```bash
-sudo apt-get update
-sudo apt-get install -y build-essential cmake ninja-build espeak-ng python3-venv python3-dev curl git
+# Ubuntu / Debian
+sudo apt-get update && sudo apt-get install -y build-essential cmake ninja-build curl git
+
+# Arch / CachyOS
+sudo pacman -S --needed base-devel cmake ninja curl git
 ```
 
-Verify your GPU is visible:
-
-```bash
-nvidia-smi
-```
-
-### 3. Run training
+### 2. Run training
 
 ```bash
 ./training/train.sh
 ```
 
-What this does automatically:
+What `train.sh` does:
 1. Extracts `training/cortana-dataset.tar.gz` into `training/cortana-dataset/` (gitignored).
-2. Clones `OHF-Voice/piper1-gpl`, installs training deps, and builds `monotonic_align` inside `training/work/` (gitignored).
-3. Downloads the official English base checkpoint (`en_US-lessac-medium`, ~845 MB) so you warm-start instead of training from scratch.
-4. Fine-tunes for **800 epochs** (~45 to 75 minutes on an RTX 4090).
-5. Exports the final ONNX voice to:
-   - `training/out/en_US-cortana-halo-medium.onnx`
-   - `training/out/en_US-cortana-halo-medium.onnx.json`
-   - `training/out/cortana_sample.wav` (test sample)
+2. Clones `OHF-Voice/piper1-gpl`, creates a Python 3.12 venv (`torch==2.10.0` to retain TorchScript support required by VITS and `export_onnx`), and compiles `monotonic_align` + `espeakbridge` inside `training/work/` (gitignored).
+3. Downloads the official English base checkpoint (`en_US-lessac-medium`, ~807 MB) for warm-start fine-tuning.
+4. Fine-tunes for **1,000 epochs** (~45 minutes on an RTX 4090) with cosine/exponential LR annealing to `0.05x`.
+5. Exports the ONNX model to `training/out/en_US-cortana-halo-medium.onnx` + `.onnx.json`.
 
-### 4. Tuning / testing earlier checkpoints (optional)
+Override hyperparameters anytime:
 
-With a warm-start on 21.7 minutes of audio, Cortana's voice usually locks in around **300–600 epochs** and can start to overfit if pushed too far past 800–1,000 epochs.
+```bash
+EPOCHS=800 BATCH_SIZE=32 ./training/train.sh
+```
 
-- Override epochs or batch size anytime:
-  ```bash
-  EPOCHS=500 BATCH_SIZE=32 ./training/train.sh
-  ```
-- Export and listen to any intermediate checkpoint from `training/work/piper1-gpl/lightning_logs/version_*/checkpoints/`:
-  ```bash
-  source training/work/piper1-gpl/.venv/bin/activate
-  python3 -m piper_tts.train.export_onnx \
-    --checkpoint training/work/piper1-gpl/lightning_logs/version_0/checkpoints/epoch=400-step=....ckpt \
-    --output-file training/out/cortana-e400.onnx
+### 3. Test your locally trained model in Aperture
 
-  echo "Chief, all systems are green." | python3 -m piper \
-    --model training/out/cortana-e400.onnx \
-    --config training/out/en_US-cortana-halo-medium.onnx.json \
-    --output_file training/out/e400.wav
-  ```
-
-### 5. Bring the trained voice back into Aperture
-
-Once you have an `.onnx` + `.onnx.json` pair that sounds great:
-- Either copy both files back to your Mac (or upload them to a GitHub Release / Hugging Face repo),
-- And tell your agent on either machine to wire `en_US-cortana-halo-medium.onnx` + `.onnx.json` into Aperture!
-- Note: `training/work/`, `training/cortana-dataset/`, and `training/out/` are gitignored so temporary checkpoints won't bloat git history.
+```bash
+aperture voice cortana --from training/out/en_US-cortana-halo-medium.onnx
+```
