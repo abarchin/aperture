@@ -2,6 +2,10 @@
 
 The first target is a Mac running T3 Code with the Codex provider. After a reply finishes, the user should hear the answer in a GLaDOS-style voice. Speech should never delay the next prompt or require a cloud speech account.
 
+## Progress
+
+The first three milestones have a working prototype. Offline rendering, Codex hook discovery, simulated playback and interruption, and the local T3 watcher connection passed on Apple Silicon. The remaining integration check is a real reply through trusted hooks. The [README](README.md) includes a short listening test.
+
 ## 1. Prove the voice works locally
 
 - Pin the Python dependencies and verify the downloaded Sherpa-ONNX English voice archive.

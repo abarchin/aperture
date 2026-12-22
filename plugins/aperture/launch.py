@@ -1,6 +1,7 @@
 """Find the private runtime from either a checkout or an installed plugin."""
 
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -31,9 +32,12 @@ def launch():
     if not Path(python).is_file():
         if hook:
             return
-        sys.exit("Run the setup script first.")
+        sys.exit("Run uv run --no-project --python 3.12 install.py first.")
     cli = str(Path(__file__).with_name("cli.py").resolve())
-    os.execv(python, [python, "-E", "-s", "-B", "-X", "utf8", cli, *sys.argv[1:]])
+    args = [python, "-E", "-s", "-B", "-X", "utf8", cli, *sys.argv[1:]]
+    if os.name == "nt":
+        sys.exit(subprocess.call(args))
+    os.execv(python, args)
 
 
 if __name__ == "__main__":
