@@ -105,7 +105,7 @@ class ProviderAgnosticFeedTests(unittest.TestCase):
         self.dir = Path(temp.name)
         self.db_path = self.dir / "statev2.sqlite"
         self.conn = make_db(self.db_path)
-        self.addCleanup(self.conn.close)
+        self.addCleanup(lambda: self.conn.close())
 
     def test_no_provider_names_in_source_code(self):
         """Ensure core runtime modules never branch on AI provider names."""
@@ -259,7 +259,7 @@ class ListenerIntegrationTests(unittest.TestCase):
         self.db_path = Path(temp.name) / "t3" / "statev2.sqlite"
         self.db_path.parent.mkdir()
         self.conn = make_db(self.db_path)
-        self.addCleanup(self.conn.close)
+        self.addCleanup(lambda: self.conn.close())
 
     def test_dispatch_actions_collapses_and_respects_mute(self):
         with patch.object(listener, "queue") as q, patch.object(listener, "stop") as s:

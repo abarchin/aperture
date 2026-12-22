@@ -148,7 +148,10 @@ class PlaybackAndPlatformTests(unittest.TestCase):
             self.assertEqual(launch.data_dir(), self.home.resolve())
         with patch.dict(os.environ, {"APERTURE_HOME": ""}, clear=False):
             with patch.object(sys, "platform", "darwin"):
-                self.assertTrue(str(launch.data_dir()).endswith("Library/Application Support/Aperture"))
+                self.assertEqual(
+                    launch.data_dir().parts[-3:],
+                    ("Library", "Application Support", "Aperture"),
+                )
             with patch.object(sys, "platform", "win32"), patch.dict(
                 os.environ, {"LOCALAPPDATA": str(self.home)}, clear=False
             ):
