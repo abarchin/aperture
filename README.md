@@ -1,76 +1,139 @@
 # Aperture
 
-Aperture reads T3 Code progress updates and final answers in a GLaDOS-style English voice. On macOS, click the Aperture Science logo or the switch beside it in the menu bar. Switching off immediately stops the current audio and silences both types of messages across local threads.
+Aperture automatically reads your **T3 Code** progress updates and final replies aloud in a local, offline **GLaDOS** voice on **macOS, Windows, and Linux**.
 
-## How it works
+It works with **every AI provider** in T3 Code — Codex, Claude, Antigravity, Copilot, or any provider added in the future — with no provider-specific hooks, no cloud TTS APIs, and no special OS permissions.
 
-1. **Prompt.** The [launcher](plugins/aperture/launch.py) checks for T3. The UserPromptSubmit hook cancels previous speech and starts a [progress reader](plugins/aperture/progress.py) at the current end of the local Codex transcript. It reads only new, completed assistant commentary aloud. It skips tool output, user prompts and prior messages.
-2. **Completion.** The reader exits on the final answer, a turn boundary, cancellation or inactivity. The Stop hook handles the final message separately. If Codex supplies no transcript path, only the final answer is available. The [Codex transcript format](https://developers.openai.com/codex/hooks/#common-input-fields) can change between versions.
-3. **Speech.** A short-lived [worker](plugins/aperture/playback.py) receives the text through a pipe. It [removes formatting](plugins/aperture/speech.py), code blocks, tables and URLs. Sherpa-ONNX runs the Piper model on two CPU threads. The system player reads temporary WAV chunks, which the worker removes after playback or cancellation.
-4. **Control.** The newest message takes priority. The Interrupt hook stops speech. The menu and CLI share a local mute flag. macOS uses file notifications during the turn. Other platforms check the local transcript file during the turn.
+## Quick install
 
-Speech runs offline after setup. Aperture keeps no transcript copies and needs no screen recording or Accessibility access. T3 and the coding provider keep their normal network connections.
-
-## Install
-
-From the checkout, use [uv](https://docs.astral.sh/uv/getting-started/installation/) to install the pinned Python dependencies and [voice model](https://k2-fsa.github.io/sherpa/onnx/tts/pretrained_models/vits.html#vits-piper-en-us-glados-english-1-speaker). The installer checks the downloaded archive against a pinned digest.
+Requires [uv](https://docs.astral.sh/uv/getting-started/installation/) (or Python 3.12). Run the exact same command on **macOS**, **Linux**, or **Windows (PowerShell)**:
 
 ```sh
+git clone https://github.com/abarchin/aperture.git
+cd aperture
 uv run --no-project --python 3.12 install.py
-echo 'The build passed.' | ./aperture speak
 ```
 
-For automatic reading, run these commands using the same Codex installation and profile that T3 uses.
+That single command:
+1. Creates an isolated Python 3.12 environment with SHA-256 verified binary wheels.
+2. Downloads and checksum-verifies the 61 MB local GLaDOS Piper voice model.
+3. Installs the `aperture` CLI command on your `PATH`.
+4. Builds the **Aperture Science** menu bar switch on macOS (or enables the system tray icon on Windows and Linux).
+5. Registers auto-start on login and starts listening right away.
+
+> **Linux note:** Make sure a system audio player is available (`pw-play`, `paplay`, or `aplay` — usually preinstalled via PipeWire, PulseAudio, or ALSA).
+>
+> **macOS note:** The native menu bar switch uses `swiftc` from Xcode Command Line Tools (`xcode-select --install`). Without it, Aperture still installs and works via the CLI.
+
+Test your audio anytime with:
 
 ```sh
-codex plugin marketplace add "$PWD"
-codex plugin add aperture@aperture-local
-codex
+echo "All 47 tests passed. I would congratulate you, but we both know who wrote the code." | aperture speak
 ```
 
-In Codex, open `/hooks` to [review the three plugin hooks](https://developers.openai.com/codex/hooks/#review-and-trust-hooks). Once trusted, restart the agent session from T3’s command palette. Ask for a short response, check that it plays once, then submit another prompt during speech to check cancellation.
+## Architecture
 
-## Mac menu bar switch
+Aperture never hooks into a specific AI CLI or parses provider-private transcript files. Instead, it watches T3 Code's own local SQLite state database (`statev2.sqlite`) in read-only mode. Because T3 Code normalizes replies from every AI provider into the same tables, Aperture is completely provider-agnostic.
 
-After installing the runtime, run `./macos/install-menu.sh` from the checkout with the Xcode command line tools installed. The [menu control](macos/ApertureMenu.swift) uses the [Aperture Science shutter](https://commons.wikimedia.org/wiki/File:Aperture_Science.svg). The switch is on the right when enabled and on the left when muted. Click either the logo or the switch.
+```mermaid
+flowchart TD
+    subgraph T3["T3 Code (Any AI Provider)"]
+        Providers["Codex · Claude · Antigravity · Copilot · Any Future Provider"]
+        DB[("Local SQLite Store<br/>~/.t3/userdata/statev2.sqlite")]
+        Providers -->|"Normalized messages"| DB
+    end
 
-The helper watches the mute setting, never the chat. It has no window or Dock icon, exits with T3 Code and starts again on the next T3 hook. The setting persists across launches. To remove the visual control, quit T3 and remove `ApertureMenu` from the runtime directory.
+    subgraph Listener["Aperture Background Listener (src/aperture/listener.py)"]
+        Watch["OS File Notifications<br/>macOS: kqueue + FSEvents<br/>Linux: inotify<br/>Windows: ReadDirectoryChangesW"]
+        Feed["Read-Only Feed<br/>src/aperture/feed.py<br/>Skips history, subagents & tool logs"]
+        Watch -->|"Wakes on DB commit"| Feed
+    end
 
-## Manual commands
+    subgraph Controls["Instant Toggle & CLI"]
+        UI["Visual Toggle<br/>macOS Menu Bar Shutter + Switch<br/>Windows / Linux System Tray Icon"]
+        CLI["aperture CLI<br/>toggle · on · off · stop · status"]
+        State[("Shared State Files<br/>muted · active")]
+        UI <--> State
+        CLI <--> State
+    end
 
-| Command | Effect |
-| --- | --- |
-| `./aperture stop` | Cancel speech. |
-| `./aperture toggle` | Switch automatic reading off or on. |
-| `./aperture off` or `./aperture on` | Silence or restore automatic reading. The previous mute and unmute commands also work. |
-| `./aperture status` | Show the local mute setting and runtime directory. |
-| `./aperture speak < answer.md` | Read supplied Markdown. |
-| `./aperture read '<thread link or ID>'` | Fetch the latest completed reply once using the local T3 CLI. |
+    subgraph Speech["Offline Speech Worker (src/aperture/playback.py & speech.py)"]
+        Clean["Markdown Filter<br/>Strips code blocks, tables & URLs"]
+        TTS["Sherpa-ONNX + GLaDOS Model<br/>100% Local CPU Inference"]
+        Player["Native OS Audio Player<br/>macOS: afplay<br/>Linux: pw-play / paplay / aplay<br/>Windows: winsound"]
+        Clean --> TTS --> Player
+    end
 
-Only `read` needs the T3 CLI. It uses the local server and accepts `T3CODE_THREAD_ID` as the default. Add `--output reply.wav` to either manual reading command to save audio. Explicit exports stay on disk.
+    DB -.->|"Read-only snapshot"| Feed
+    DB -.->|"WAL write event"| Watch
+    Feed -->|"New reply (pipe) or cancel"| State
+    State -->|"Newest reply wins"| Clean
+```
+
+## How everything works
+
+1. **Provider-agnostic watching (`src/aperture/feed.py`)**
+   T3 Code writes every assistant message — both working progress updates and final answers — to `~/.t3/userdata/statev2.sqlite` (`$T3CODE_HOME/userdata/statev2.sqlite` if customized). Aperture opens the database **read-only**, starts from the current end of history (so it never replays old chats), and reads only newly completed public assistant messages. Subagents, side chats, workflow steps, archived threads, and user prompt text are never read aloud.
+
+2. **Instant wakeups, no busy polling (`src/aperture/listener.py`)**
+   Instead of polling every second, a single lightweight per-user background listener sleeps until the OS notifies it that T3's SQLite database changed (macOS `kqueue` + FSEvents, Linux `inotify`, Windows `ReadDirectoryChangesW`).
+
+3. **Clean, offline speech (`src/aperture/speech.py`, `src/aperture/playback.py`)**
+   When a reply finishes, a short-lived worker receives the text over an in-memory pipe, strips Markdown syntax, fenced code blocks, tables, and URLs, splits long replies into short chunks for low latency, and synthesizes audio locally on 2 CPU threads with [Sherpa-ONNX](https://k2-fsa.github.io/sherpa/onnx/tts/pretrained_models/vits.html#vits-piper-en-us-glados-english-1-speaker). Temporary WAV chunks are deleted immediately after playback or cancellation.
+
+4. **Instant interruption & visual toggle (`macos/ApertureMenu.swift`, `src/aperture/controls.py`)**
+   - **Newest message wins:** Sending a new prompt, cancelling a run, or receiving a newer reply immediately cancels previous audio (within ~75 ms).
+   - **macOS:** Click the Aperture Science shutter logo or toggle switch in the menu bar.
+   - **Windows & Linux:** Click the Aperture Science shutter icon in the system tray to toggle automatic playback or stop current speech.
+   - Turning playback off immediately stops any speech in progress and persists across restarts.
+
+5. **Privacy by design**
+   - Runs **100% offline** after the initial voice download.
+   - Never writes to T3 Code's database and never reads your prompt text.
+   - Requires **no** Screen Recording, Accessibility, or admin permissions.
+   - All Python wheels and the voice archive are pinned with SHA-256 checksums.
 
 ## Platforms
 
-| System | Player | Default runtime directory |
-| --- | --- | --- |
-| macOS | afplay | `~/Library/Application Support/Aperture` |
-| Linux | pw-play, paplay or aplay | `$XDG_DATA_HOME/aperture` or `~/.local/share/aperture` |
-| Windows | Python winsound | `%LOCALAPPDATA%\Aperture` |
+| OS | Audio player | Visual toggle | Auto-start | Default runtime directory |
+| --- | --- | --- | --- | --- |
+| **macOS** | `afplay` | Native menu bar Aperture shutter + switch | LaunchAgent (`com.aperture.listener`) | `~/Library/Application Support/Aperture` |
+| **Linux** | `pw-play`, `paplay`, or `aplay` | System tray Aperture shutter (`pystray`) | `systemd --user` service (or XDG autostart) | `$XDG_DATA_HOME/aperture` or `~/.local/share/aperture` |
+| **Windows** | Python `winsound` (windowless) | Notification area Aperture shutter (`pystray`) | `HKCU\...\Run` (`pythonw.exe`) | `%LOCALAPPDATA%\Aperture` |
 
-Set `APERTURE_HOME` consistently for installation, the CLI and the T3 host to override the runtime directory. Windows and Linux playback remain untested. The hook command needs a shell that can launch `python3` and expand the plugin root.
+Set `APERTURE_HOME` to override the runtime directory or `T3CODE_HOME` if your T3 Code data lives outside `~/.t3`.
 
-## Tests and removal
+## CLI commands
+
+| Command | Effect |
+| --- | --- |
+| `aperture toggle` | Switch automatic playback on or off |
+| `aperture on` / `aperture off` | Enable or silence automatic playback (`unmute` / `mute` also work) |
+| `aperture stop` | Cancel the currently playing reply |
+| `aperture status` | Show playback state, listener status, runtime path, and T3 database path |
+| `aperture start` / `aperture quit` | Start or stop the background listener and visual toggle |
+| `aperture listen` | Run the listener in the foreground (useful for debugging) |
+| `aperture speak [--output file.wav]` | Read Markdown from stdin (or save to WAV) |
+| `aperture read [thread] [--output file.wav]` | Read the latest completed reply from a T3 thread link or ID |
+
+## Tests
+
+Cross-platform unit and integration tests run automatically on macOS, Ubuntu Linux, and Windows via [GitHub Actions](.github/workflows/ci.yml). Run them locally with:
 
 ```sh
 uv run --no-project --python 3.12 --with-requirements requirements.txt python -m unittest discover -s tests -v
 ```
 
-To remove the plugin, run the following and restart the agent session.
+## Uninstall
+
+Stop Aperture and remove auto-start + CLI command (keeping the cached voice model):
 
 ```sh
-./aperture stop
-codex plugin remove aperture@aperture-local
-codex plugin marketplace remove aperture-local
+uv run --no-project --python 3.12 install.py --uninstall
 ```
 
-The dedicated runtime folder shown by `./aperture status` contains the voice model and Python environment. Remove it separately if you no longer need local speech.
+To also delete the downloaded voice model and Python environment:
+
+```sh
+uv run --no-project --python 3.12 install.py --uninstall --purge
+```

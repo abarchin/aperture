@@ -1,0 +1,34 @@
+name: Cross-platform tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - name: Install locked binary dependencies
+        run: |
+          uv venv --python 3.12 .venv
+          uv pip sync --require-hashes --only-binary :all: --python .venv requirements.txt
+      - name: Run Python test suite
+        run: |
+          uv run --no-project --python .venv python -m unittest discover -s tests -v
+      - name: Build and test macOS menu bar switch
+        if: runner.os == 'macOS'
+        run: |
+          swiftc -parse-as-library -D TEST macos/ApertureMenu.swift -o ApertureMenuTest
+          ./ApertureMenuTest "$(mktemp -d)"
+      - name: Verify installer syntax and help
+        run: |
+          uv run --no-project --python .venv python install.py --help

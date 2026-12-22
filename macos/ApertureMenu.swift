@@ -131,14 +131,10 @@ struct ApertureMenu {
         print("Both controls work, turning off cancels speech, and external changes update the switch.")
         print("Switch bounds \(reader.control.frame), status item width \(reader.item.length)")
         #else
-        let center = NSWorkspace.shared.notificationCenter
-        center.addObserver(forName: NSWorkspace.didTerminateApplicationNotification,
-                           object: nil, queue: .main) { notification in
-            guard let process = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
-                  process.bundleIdentifier == "com.t3tools.t3code" else { return }
-            NSApp.terminate(nil)
-        }
-        withExtendedLifetime(reader) { app.run() }
+        let parent = DispatchSource.makeProcessSource(identifier: getppid(), eventMask: .exit, queue: .main)
+        parent.setEventHandler { NSApp.terminate(nil) }
+        parent.resume()
+        withExtendedLifetime((reader, parent)) { app.run() }
         #endif
     }
 }

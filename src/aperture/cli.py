@@ -1,4 +1,4 @@
-"""CLI and Codex hook dispatcher. Keep hook startup free of model imports."""
+"""Aperture CLI. Speech libraries load only when needed."""
 
 import argparse
 import json
@@ -8,24 +8,11 @@ import sys
 from pathlib import Path
 from urllib.parse import urlsplit
 
-import progress
-from launch import data_dir, in_t3
-from playback import claim, play, queue, stop
+import listener
+from feed import database
+from launch import data_dir
+from playback import automatic_playback, claim, play, stop
 from speech import spoken_text, synthesize, write_wav
-
-
-def on_event(home, event):
-    if not isinstance(event, dict) or not in_t3():
-        return
-    name = event.get("hook_event_name")
-    if name in ("UserPromptSubmit", "Interrupt"):
-        stop(home)
-        if name == "UserPromptSubmit":
-            progress.start(event)
-    elif name == "Stop" and not (home / "muted").exists():
-        message = event.get("last_assistant_message")
-        if isinstance(message, str) and message.strip():
-            queue(home, message)
 
 
 def latest_reply(snapshot):
@@ -42,7 +29,7 @@ def latest_reply(snapshot):
     if not messages:
         return None
     last = messages[-1]
-    if last.get("role") == "assistant" and last.get("runId") == run:
+    if last.get("role") == "assistant" and not last.get("streaming") and last.get("runId") == run:
         return last.get("text")
     return None
 
@@ -60,29 +47,18 @@ def snapshot(thread):
     return json.loads(result.stdout)
 
 
-def automatic_playback(home, command):
-    """Update the shared mute flag. Switching off also cancels current audio."""
-    muted = home / "muted"
-    if command == "toggle":
-        command = "on" if muted.exists() else "off"
-    if command in ("off", "mute"):
-        muted.touch()
-        stop(home)
-    elif command in ("on", "unmute"):
-        muted.unlink(missing_ok=True)
-    return not muted.exists()
-
-
 def main():
     parser = argparse.ArgumentParser(
-        prog="aperture", description="Read T3 replies locally."
+        prog="aperture", description="Read T3 Code replies locally in GLaDOS's voice."
     )
     commands = parser.add_subparsers(dest="command", required=True)
     for name, help_text in [
         ("stop", "stop the current reply"),
         ("toggle", "switch automatic playback on or off"),
-        ("status", "show automatic playback settings"),
-        ("hook", "handle Codex event JSON on stdin"),
+        ("status", "show automatic playback and listener status"),
+        ("start", "start the background listener and visual toggle"),
+        ("listen", "listen to local T3 messages in the foreground"),
+        ("quit", "exit the listener until started again or next login"),
     ]:
         commands.add_parser(name, help=help_text)
     commands.add_parser(
@@ -100,21 +76,27 @@ def main():
     home = data_dir()
     if args.command == "read" and not args.thread:
         parser.error("Pass a T3 thread ID or link.")
-    if args.command == "hook":
-        try:
-            on_event(home, json.load(sys.stdin))
-        except (ValueError, OSError):
-            # A speech failure must not block a prompt or ask Codex to continue.
-            print(json.dumps({"systemMessage": "Aperture could not start playback."}))
-        else:
-            print("{}")
+    if args.command == "listen":
+        listener.listen(home)
+    elif args.command == "start":
+        started = listener.start_background(home)
+        print("Listener started" if started else "Listener already running")
+    elif args.command == "quit":
+        listener.shutdown(home)
     elif args.command == "stop":
         stop(home)
     elif args.command in ("toggle", "on", "off", "mute", "unmute", "status"):
         enabled = automatic_playback(home, args.command)
         print("Automatic playback on" if enabled else "Automatic playback off")
         if args.command == "status":
+            status = home / "listener.status"
+            if listener.running(home):
+                state = status.read_text(encoding="utf-8") if status.is_file() else "Starting"
+            else:
+                state = "Stopped"
+            print(f"Listener: {state}")
             print(f"Runtime: {home}")
+            print(f"T3 data: {database()}")
     else:
         if args.command == "read":
             markdown = latest_reply(snapshot(args.thread))

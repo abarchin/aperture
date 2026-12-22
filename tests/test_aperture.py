@@ -8,16 +8,20 @@ from pathlib import Path
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "plugins" / "aperture"))
+sys.path.insert(0, str(ROOT / "src" / "aperture"))
 import cli
+import controls
+import launch
 import playback
 import speech
 
 
-def turn(run="abc", state="completed", text="The build passed."):
+def turn(run="abc", state="completed", text="The build passed.", streaming=False):
     return {
         "thread": {"latestRunId": run, "status": state, "activeRunId": None},
-        "messages": [{"role": "assistant", "runId": run, "text": text}],
+        "messages": [
+            {"role": "assistant", "runId": run, "text": text, "streaming": streaming}
+        ],
         "error": None,
     }
 
@@ -60,85 +64,33 @@ print('do not read')
         self.assertEqual("".join(chunks).replace(" ", ""), text.replace(" ", ""))
 
 
-class ControlTests(unittest.TestCase):
+class PlaybackAndPlatformTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.home = Path(temp.name)
-        env = patch.dict(
-            os.environ,
-            T3CODE_THREAD_ID="example",
-            CODEX_INTERNAL_ORIGINATOR_OVERRIDE="",
-            T3CODE_CLI_PATH="",
-        )
-        env.start()
-        self.addCleanup(env.stop)
 
-    @patch.object(
-        cli, "snapshot", side_effect=AssertionError("hooks must not query T3")
-    )
-    def test_stop_hook_needs_no_t3_cli(self, snapshot):
-        event = {"hook_event_name": "Stop", "last_assistant_message": "Finished."}
-        with patch.object(cli, "queue") as queue:
-            cli.on_event(self.home, event)
-            queue.assert_called_once_with(self.home, "Finished.")
-        snapshot.assert_not_called()
-
-    @patch.object(cli, "queue")
-    def test_only_t3_final_replies(self, queue):
-        event = {"hook_event_name": "Stop", "last_assistant_message": "All done."}
-        for payload in [
-            None,
-            {},
-            dict(event, hook_event_name="SubagentStop"),
-            dict(event, last_assistant_message=None),
-            dict(event, last_assistant_message="  "),
-        ]:
-            cli.on_event(self.home, payload)
-        with patch.dict(os.environ, T3CODE_THREAD_ID=""):
-            cli.on_event(self.home, event)
-        queue.assert_not_called()
-        cli.on_event(self.home, event)
-        (self.home / "muted").touch()
-        cli.on_event(self.home, event)
-        queue.assert_called_once_with(self.home, "All done.")
-
-    @patch.object(cli, "queue")
-    def test_host_can_fire_hooks_without_a_shell_thread_id(self, queue):
-        event = {"hook_event_name": "Stop", "last_assistant_message": "Done."}
-        with patch.dict(os.environ, T3CODE_THREAD_ID="", T3CODE_CLI_PATH="/bin/t3"):
-            cli.on_event(self.home, event)
-            queue.assert_not_called()
-            with patch.dict(os.environ, CODEX_INTERNAL_ORIGINATOR_OVERRIDE="T3 Code"):
-                cli.on_event(self.home, event)
-            queue.assert_called_once_with(self.home, "Done.")
-
-    @patch.object(cli, "queue")
-    def test_toggle_cancels_then_resumes_automatic_speech(self, queue):
-        event = {"hook_event_name": "Stop", "last_assistant_message": "Done."}
+    def test_toggle_cancels_then_resumes_automatic_speech(self):
         token = playback.claim(self.home)
-        self.assertFalse(cli.automatic_playback(self.home, "toggle"))
+        self.assertFalse(playback.automatic_playback(self.home, "toggle"))
         self.assertFalse(playback.current(self.home, token))
-        cli.on_event(self.home, event)
-        queue.assert_not_called()
-        self.assertTrue(cli.automatic_playback(self.home, "toggle"))
-        cli.on_event(self.home, event)
-        queue.assert_called_once_with(self.home, "Done.")
+        self.assertTrue((self.home / "muted").exists())
+        self.assertTrue(playback.automatic_playback(self.home, "toggle"))
+        self.assertFalse((self.home / "muted").exists())
 
     def test_explicit_controls_are_idempotent(self):
         for command in ["off", "mute", "off", "status"]:
-            self.assertFalse(cli.automatic_playback(self.home, command))
+            self.assertFalse(playback.automatic_playback(self.home, command))
         for command in ["on", "unmute", "on", "status"]:
-            self.assertTrue(cli.automatic_playback(self.home, command))
+            self.assertTrue(playback.automatic_playback(self.home, command))
 
-    def test_latest_playback_wins_and_prompt_stops_it(self):
-        for event in ("UserPromptSubmit", "Interrupt"):
-            old = playback.claim(self.home)
-            new = playback.claim(self.home)
-            self.assertFalse(playback.current(self.home, old))
-            self.assertTrue(playback.current(self.home, new))
-            cli.on_event(self.home, {"hook_event_name": event})
-            self.assertFalse(playback.current(self.home, new))
+    def test_latest_playback_wins_and_stop_clears_it(self):
+        old = playback.claim(self.home)
+        new = playback.claim(self.home)
+        self.assertFalse(playback.current(self.home, old))
+        self.assertTrue(playback.current(self.home, new))
+        playback.stop(self.home)
+        self.assertFalse(playback.current(self.home, new))
 
     def test_cancel_during_inference(self):
         token = playback.claim(self.home)
@@ -154,7 +106,7 @@ class ControlTests(unittest.TestCase):
             playback.play(self.home, token, "Hello.")
             player.assert_not_called()
 
-    def test_next_prompt_stops_player_and_removes_audio(self):
+    def test_stop_kills_player_and_removes_temp_audio(self):
         token = playback.claim(self.home)
         with (
             patch.object(playback, "synthesize", return_value=[(22050, bytes(64))] * 2),
@@ -163,7 +115,7 @@ class ControlTests(unittest.TestCase):
         ):
 
             def cancel(timeout):
-                cli.on_event(self.home, {"hook_event_name": "UserPromptSubmit"})
+                playback.stop(self.home)
                 raise subprocess.TimeoutExpired("player", timeout)
 
             child = player.return_value
@@ -176,8 +128,39 @@ class ControlTests(unittest.TestCase):
             child.kill.assert_called_once()
             self.assertEqual(list(self.home.iterdir()), [])
 
+    def test_player_command_per_platform(self):
+        sample = self.home / "clip.wav"
+        with patch.object(sys, "platform", "darwin"):
+            self.assertEqual(playback.player_command(sample), ["/usr/bin/afplay", str(sample)])
+        with patch.object(sys, "platform", "win32"):
+            cmd = playback.player_command(sample)
+            self.assertEqual(cmd[0], sys.executable)
+            self.assertIn("winsound.PlaySound", cmd[3])
+            self.assertEqual(cmd[-1], str(sample))
+        with patch.object(sys, "platform", "linux"):
+            with patch("shutil.which", side_effect=lambda name: "/usr/bin/paplay" if name == "paplay" else None):
+                self.assertEqual(playback.player_command(sample), ["/usr/bin/paplay", str(sample)])
+            with patch("shutil.which", return_value=None), self.assertRaises(RuntimeError):
+                playback.player_command(sample)
+
+    def test_data_dir_per_platform(self):
+        with patch.dict(os.environ, {"APERTURE_HOME": str(self.home)}, clear=False):
+            self.assertEqual(launch.data_dir(), self.home.resolve())
+        with patch.dict(os.environ, {"APERTURE_HOME": ""}, clear=False):
+            with patch.object(sys, "platform", "darwin"):
+                self.assertTrue(str(launch.data_dir()).endswith("Library/Application Support/Aperture"))
+            with patch.object(sys, "platform", "win32"), patch.dict(
+                os.environ, {"LOCALAPPDATA": str(self.home)}, clear=False
+            ):
+                self.assertEqual(launch.data_dir(), self.home / "Aperture")
+            with patch.object(sys, "platform", "linux"), patch.dict(
+                os.environ, {"XDG_DATA_HOME": str(self.home)}, clear=False
+            ):
+                self.assertEqual(launch.data_dir(), self.home / "aperture")
+
     def test_t3_final_message_only(self):
         self.assertEqual(cli.latest_reply(turn()), "The build passed.")
+        self.assertIsNone(cli.latest_reply(turn(streaming=True)))
         for state in ("interrupted", "running", "cancelled", "failed", "waiting"):
             self.assertIsNone(cli.latest_reply(turn(state=state)))
         for key, value in (("role", "user"), ("runId", "previous")):
@@ -202,6 +185,17 @@ class ControlTests(unittest.TestCase):
             self.assertEqual(audio.getnframes(), 300)
             self.assertEqual(audio.getframerate(), 22050)
             self.assertEqual(audio.getsampwidth(), 2)
+
+    def test_tray_shutter_icon_renders_when_pillow_present(self):
+        try:
+            import PIL  # noqa: F401
+        except ImportError:
+            self.skipTest("Pillow is only installed on Linux and Windows")
+        on_icon = controls.shutter(True)
+        off_icon = controls.shutter(False)
+        self.assertEqual(on_icon.size, (64, 64))
+        self.assertEqual(off_icon.size, (64, 64))
+        self.assertNotEqual(on_icon.tobytes(), off_icon.tobytes())
 
 
 if __name__ == "__main__":

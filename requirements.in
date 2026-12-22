@@ -1,3 +1,7 @@
-sherpa-onnx<2
+sherpa-onnx==1.13.8
+sherpa-onnx-core==1.13.8
 numpy>=2,<3
 markdown-it-py>=4,<5
+watchdog>=6,<8
+pystray==0.19.5 ; sys_platform == "win32" or sys_platform == "linux"
+pillow>=12,<14 ; sys_platform == "win32" or sys_platform == "linux"

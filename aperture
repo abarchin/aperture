@@ -3,6 +3,6 @@ from pathlib import Path
 from runpy import run_path
 
 run_path(
-    str(Path(__file__).resolve().parent / "plugins/aperture/launch.py"),
+    str(Path(__file__).resolve().parent / "src/aperture/launch.py"),
     run_name="__main__",
 )

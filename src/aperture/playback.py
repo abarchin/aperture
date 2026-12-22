@@ -5,29 +5,60 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import uuid
 from pathlib import Path
 
 from speech import spoken_text, synthesize, write_wav
+
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+
+
+def _retry_win(fn):
+    """Retry brief file-sharing races on Windows NTFS."""
+    for attempt in range(5):
+        try:
+            return fn()
+        except PermissionError:
+            if os.name != "nt" or attempt == 4:
+                raise
+            time.sleep(0.015)
 
 
 def claim(home: Path) -> str:
     token = uuid.uuid4().hex
     temp = home / token
     temp.write_text(token, encoding="ascii")
-    temp.replace(home / "active")
+    try:
+        _retry_win(lambda: temp.replace(home / "active"))
+    except Exception:
+        temp.unlink(missing_ok=True)
+        raise
     return token
 
 
 def current(home: Path, token: str) -> bool:
     try:
-        return (home / "active").read_text(encoding="ascii") == token
+        return _retry_win(lambda: (home / "active").read_text(encoding="ascii")) == token
     except FileNotFoundError:
         return False
 
 
 def stop(home: Path):
-    (home / "active").unlink(missing_ok=True)
+    _retry_win(lambda: (home / "active").unlink(missing_ok=True))
+
+
+def automatic_playback(home, command):
+    """Update the shared mute flag. Switching off also cancels current audio."""
+    muted = home / "muted"
+    if command == "toggle":
+        command = "on" if muted.exists() else "off"
+    if command in ("off", "mute"):
+        _retry_win(muted.touch)
+        stop(home)
+    elif command in ("on", "unmute"):
+        _retry_win(lambda: muted.unlink(missing_ok=True))
+    return not muted.exists()
 
 
 def player_command(path: Path):
@@ -57,7 +88,13 @@ def play(home, token, markdown):
             if not current(home, token):
                 break
             write_wav(path, iter([part]))
-            proc = subprocess.Popen(player_command(path))
+            proc = subprocess.Popen(
+                player_command(path),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=NO_WINDOW,
+            )
             try:
                 while current(home, token):
                     try:
@@ -83,7 +120,7 @@ def queue(home, markdown):
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         start_new_session=os.name != "nt",
-        creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+        creationflags=NO_WINDOW,
     )
     with child.stdin:
         child.stdin.write(markdown.encode("utf-8"))
