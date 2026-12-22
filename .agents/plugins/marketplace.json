@@ -1,0 +1,20 @@
+{
+  "name": "aperture-local",
+  "interface": {
+    "displayName": "Aperture"
+  },
+  "plugins": [
+    {
+      "name": "aperture",
+      "source": {
+        "source": "local",
+        "path": "./plugins/aperture"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}
