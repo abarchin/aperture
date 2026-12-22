@@ -4,9 +4,13 @@ Hear finished T3 Code replies in a GLaDOS-style English voice. Aperture runs the
 
 ## Try it on a Mac
 
-With the runtime installed, double-click **Listen.command** in Finder, paste a local T3 thread link, and press Return. Send a message in that thread. The next completed answer plays automatically. Press **Control-C** in Terminal to stop listening.
+Open **Aperture** from Spotlight or your home folder’s **Applications** directory. Paste a local T3 thread link and press **Listen**. When the app shows **Listening for new replies**, the next completed answer will play. Press **Stop** or quit Aperture to disconnect. The app remembers the last successfully connected thread ID on this Mac.
 
-The launcher follows one thread. It checks the local T3 CLI every two seconds and skips replies that were already complete at startup. To hear the last completed answer immediately, use `./aperture read '<thread link>'` while that thread is idle.
+To build the app after installing the speech runtime, run `./macos/install.sh` from the checkout on macOS 13 or later with the Xcode command line tools. This installs a locally signed app in `~/Applications`. To upgrade, quit Aperture, move the previous app aside, and rerun the installer. To uninstall the app, quit it and move it to the Trash.
+
+You can also double-click **Listen.command** in Finder and paste the link in Terminal. Press **Control-C** to stop. T3’s file viewer opens the script as text when you click its link in chat.
+
+Both launchers check a single local thread every two seconds and skip replies that were already complete at startup. To hear the most recent completed answer immediately, use `./aperture read '<thread link>'` while that thread is idle.
 
 ## Install the speech runtime
 
