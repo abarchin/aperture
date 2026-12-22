@@ -8,3 +8,6 @@ __pycache__/
 *.tar.bz2
 *.egg-info/
 .ruff_cache/
+training/work/
+training/cortana-dataset/
+training/out/
