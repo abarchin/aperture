@@ -1,4 +1,3 @@
-import io
 import os
 import subprocess
 import sys
@@ -69,6 +68,16 @@ class ControlTests(unittest.TestCase):
         env = patch.dict(os.environ, T3CODE_THREAD_ID="example")
         env.start()
         self.addCleanup(env.stop)
+
+    @patch.object(
+        cli, "snapshot", side_effect=AssertionError("hooks must not query T3")
+    )
+    def test_stop_hook_needs_no_t3_cli(self, snapshot):
+        event = {"hook_event_name": "Stop", "last_assistant_message": "Finished."}
+        with patch.object(cli, "queue") as queue:
+            cli.on_event(self.home, event)
+            queue.assert_called_once_with(self.home, "Finished.")
+        snapshot.assert_not_called()
 
     @patch.object(cli, "queue")
     def test_only_t3_final_replies(self, queue):
@@ -143,24 +152,6 @@ class ControlTests(unittest.TestCase):
             snapshot["messages"][-1][key] = value
             self.assertIsNone(cli.latest_reply(snapshot))
         self.assertIsNone(cli.latest_reply(dict(turn(), error="failed")))
-
-    @patch.object(cli, "queue")
-    def test_watch_ignores_history_and_repeats(self, queue):
-        snapshots = [
-            turn(),
-            turn(),
-            turn("next", "running"),
-            turn("next"),
-            turn("next"),
-            KeyboardInterrupt(),
-        ]
-        with (
-            patch.object(cli, "snapshot", side_effect=snapshots),
-            patch("time.sleep"),
-            patch("sys.stdout", new=io.StringIO()),
-        ):
-            cli.watch(self.home, "thread")
-        queue.assert_called_once_with(self.home, "The build passed.")
 
     def test_thread_link(self):
         with patch.object(

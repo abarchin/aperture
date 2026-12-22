@@ -5,7 +5,6 @@ import json
 import os
 import subprocess
 import sys
-import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -58,29 +57,6 @@ def snapshot(thread):
     return json.loads(result.stdout)
 
 
-def watch(home, thread):
-    """Offer automatic reading even when the host does not surface Codex hooks."""
-    first = snapshot(thread)["thread"]
-    seen = first.get("latestRunId") if first["status"] == "completed" else None
-    previous = first.get("latestRunId")
-    print("Waiting for new replies. Press Ctrl-C to stop.", flush=True)
-    try:
-        while True:
-            time.sleep(2)
-            result = snapshot(thread)
-            run = result["thread"].get("latestRunId")
-            if run != previous:
-                stop(home)
-                previous = run
-            message = latest_reply(result)
-            if message and run != seen:
-                seen = run
-                if not (home / "muted").exists():
-                    queue(home, message)
-    except KeyboardInterrupt:
-        stop(home)
-
-
 def main():
     parser = argparse.ArgumentParser(
         prog="aperture", description="Read T3 replies locally."
@@ -96,9 +72,7 @@ def main():
         commands.add_parser(name, help=help_text)
     speak = commands.add_parser("speak", help="read Markdown from stdin")
     read = commands.add_parser("read", help="read the latest completed T3 reply")
-    follow = commands.add_parser("watch", help="read new replies in one T3 thread")
-    for source in (read, follow):
-        source.add_argument("thread", nargs="?", default=os.getenv("T3CODE_THREAD_ID"))
+    read.add_argument("thread", nargs="?", default=os.getenv("T3CODE_THREAD_ID"))
     for source in (read, speak):
         source.add_argument(
             "--output", type=Path, help="write a WAV instead of playing"
@@ -106,11 +80,9 @@ def main():
     args = parser.parse_args()
     home = data_dir()
     muted = home / "muted"
-    if args.command in ("watch", "read") and not args.thread:
+    if args.command == "read" and not args.thread:
         parser.error("Pass a T3 thread ID or link.")
-    if args.command == "watch":
-        watch(home, args.thread)
-    elif args.command == "hook":
+    if args.command == "hook":
         try:
             on_event(home, json.load(sys.stdin))
         except (ValueError, OSError):
@@ -126,11 +98,7 @@ def main():
             stop(home)
         if args.command == "unmute":
             muted.unlink(missing_ok=True)
-        print(
-            "Automatic reading is muted."
-            if muted.exists()
-            else "Automatic reading is unmuted."
-        )
+        print("Mute is on." if muted.exists() else "Mute is off.")
         print(f"Runtime: {home}")
     else:
         if args.command == "read":
