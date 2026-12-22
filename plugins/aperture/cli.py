@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 from urllib.parse import urlsplit
 
+import progress
 from launch import data_dir, in_t3
 from playback import claim, play, queue, stop
 from speech import spoken_text, synthesize, write_wav
@@ -19,6 +20,8 @@ def on_event(home, event):
     name = event.get("hook_event_name")
     if name in ("UserPromptSubmit", "Interrupt"):
         stop(home)
+        if name == "UserPromptSubmit":
+            progress.start(event)
     elif name == "Stop" and not (home / "muted").exists():
         message = event.get("last_assistant_message")
         if isinstance(message, str) and message.strip():

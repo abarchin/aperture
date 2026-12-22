@@ -31,11 +31,37 @@ def in_t3():
     )
 
 
+def start_menu(home):
+    """Start one optional menu bar control for the lifetime of the T3 desktop host."""
+    binary = home / "ApertureMenu"
+    if sys.platform != "darwin" or not binary.is_file():
+        return
+    import fcntl
+
+    try:
+        # The child inherits this lock and releases it on exit. Never wait on it.
+        with (home / ".menu.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            subprocess.Popen(
+                [str(binary), str(home)],
+                pass_fds=(lock.fileno(),),
+                start_new_session=True,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+    except OSError:
+        # An existing control or a failed UI launch must never block speech.
+        pass
+
+
 def launch():
     home = data_dir()
     hook = sys.argv[1:] == ["hook"]
-    if hook and (not in_t3() or (home / "muted").exists()):
-        return
+    if hook:
+        if not in_t3():
+            return
+        start_menu(home)
     python = str(interpreter(home))
     if not Path(python).is_file():
         if hook:

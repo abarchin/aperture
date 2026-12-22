@@ -1,14 +1,14 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "aperture",
-  "version": "0.1.1",
-  "description": "Read completed T3 Code replies locally in a GLaDOS-style voice.",
+  "version": "0.1.3",
+  "description": "Read T3 Code progress updates and final replies locally in a GLaDOS-style voice.",
   "extensions": {
     "com.openai": {
       "hooks": "./hooks/hooks.json",
       "interface": {
         "displayName": "Aperture",
-        "shortDescription": "Read finished T3 replies aloud with local speech synthesis."
+        "shortDescription": "Hear T3 progress and final replies with local speech synthesis."
       }
     }
   }

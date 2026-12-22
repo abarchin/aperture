@@ -1,15 +1,15 @@
 # Aperture
 
-Aperture is a local Codex plugin that reads completed T3 Code replies in a GLaDOS-style English voice. It uses the CPU and the operating system’s audio player. It runs only when a hook fires or you invoke a command.
+Aperture reads T3 Code progress updates and final answers in a GLaDOS-style English voice. On macOS, click the Aperture Science logo or the switch beside it in the menu bar. Switching off immediately stops the current audio and silences both types of messages across local threads.
 
-## Architecture
+## How it works
 
-1. **Codex** supplies the final assistant message to the [Stop hook](plugins/aperture/hooks/hooks.json). The [launcher](plugins/aperture/launch.py) recognizes a T3 session by its thread ID or the T3 Code host and CLI environment variables. It exits quietly for other hosts.
-2. **Aperture** passes the text to a short-lived [playback worker](plugins/aperture/playback.py) through a pipe. The hook returns immediately. The [text processor](plugins/aperture/speech.py) skips code blocks, tables and URLs, keeps link labels and inline code, and breaks long answers into chunks.
-3. **Sherpa-ONNX** runs the English Piper voice on two CPU threads. The bundled eSpeak data supplies the phonemes. The player reads temporary WAV chunks, which the worker removes after playback or cancellation.
-4. **Playback controls** apply across local threads. A newer reply replaces the previous one. The UserPromptSubmit and Interrupt hooks cancel speech. The runtime stores a playback token and a mute flag, never a transcript.
+1. **Prompt.** The [launcher](plugins/aperture/launch.py) checks for T3. The UserPromptSubmit hook cancels previous speech and starts a [progress reader](plugins/aperture/progress.py) at the current end of the local Codex transcript. It reads only new, completed assistant commentary aloud. It skips tool output, user prompts and prior messages.
+2. **Completion.** The reader exits on the final answer, a turn boundary, cancellation or inactivity. The Stop hook handles the final message separately. If Codex supplies no transcript path, only the final answer is available. The [Codex transcript format](https://developers.openai.com/codex/hooks/#common-input-fields) can change between versions.
+3. **Speech.** A short-lived [worker](plugins/aperture/playback.py) receives the text through a pipe. It [removes formatting](plugins/aperture/speech.py), code blocks, tables and URLs. Sherpa-ONNX runs the Piper model on two CPU threads. The system player reads temporary WAV chunks, which the worker removes after playback or cancellation.
+4. **Control.** The newest message takes priority. The Interrupt hook stops speech. The menu and CLI share a local mute flag. macOS uses file notifications during the turn. Other platforms check the local transcript file during the turn.
 
-Automatic playback requires no T3 polling, persistent listener, desktop app, Accessibility permission or Screen Recording permission. Speech synthesis works offline after setup. T3 and the coding provider keep their normal network connections.
+Speech runs offline after setup. Aperture keeps no transcript copies and needs no screen recording or Accessibility access. T3 and the coding provider keep their normal network connections.
 
 ## Install
 
@@ -30,19 +30,11 @@ codex
 
 In Codex, open `/hooks` to [review the three plugin hooks](https://developers.openai.com/codex/hooks/#review-and-trust-hooks). Once trusted, restart the agent session from T3’s command palette. Ask for a short response, check that it plays once, then submit another prompt during speech to check cancellation.
 
-## Quick toggle
+## Mac menu bar switch
 
-Run `./aperture toggle` to switch automatic reading off or on. Turning it off immediately stops current speech. The setting persists across sessions and applies to all local T3 threads that use the plugin. Use `./aperture off` or `./aperture on` when you want a specific state.
+After installing the runtime, run `./macos/install-menu.sh` from the checkout with the Xcode command line tools installed. The [menu control](macos/ApertureMenu.swift) uses the [Aperture Science shutter](https://commons.wikimedia.org/wiki/File:Aperture_Science.svg). The switch is on the right when enabled and on the left when muted. Click either the logo or the switch.
 
-On macOS, the optional keyboard shortcut uses a T3-only Quick Action. To install it from the checkout, keep the checkout at its current path and run the following. Skip the link command if it already points to this checkout.
-
-```sh
-mkdir -p "$HOME/.local/bin"
-ln -s "$PWD/aperture" "$HOME/.local/bin/aperture"
-python3 scripts/install_shortcut.py
-```
-
-With T3 Code focused, press **Control + Option + Command + A** or choose **T3 Code → Services → Toggle Aperture Speech**. A soft pop indicates that automatic reading is back on. If your shell includes `~/.local/bin` in its PATH, `aperture toggle` and `aperture status` work from any folder.
+The helper watches the mute setting, never the chat. It has no window or Dock icon, exits with T3 Code and starts again on the next T3 hook. The setting persists across launches. To remove the visual control, quit T3 and remove `ApertureMenu` from the runtime directory.
 
 ## Manual commands
 
@@ -80,7 +72,5 @@ To remove the plugin, run the following and restart the agent session.
 codex plugin remove aperture@aperture-local
 codex plugin marketplace remove aperture-local
 ```
-
-If installed, remove the Quick Action at `~/Library/Services/Toggle Aperture Speech.workflow` and the `~/.local/bin/aperture` symlink to remove the keyboard shortcut and shell command.
 
 The dedicated runtime folder shown by `./aperture status` contains the voice model and Python environment. Remove it separately if you no longer need local speech.
